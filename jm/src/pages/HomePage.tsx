@@ -182,7 +182,7 @@ export default function HomePage(props: {
   useEffect(() => {
     writeStorage("jm_home_filter", homeFilter);
   }, [homeFilter]);
-  const [viewMode, setViewMode] = usePersistedViewMode(HOME_VIEW_KEY, "card");
+  const [viewMode, setViewMode] = usePersistedViewMode(HOME_VIEW_KEY, "list");
   const latestFallback = useMemo(
     () => loadLatestFallback(props.session.user.uid),
     [props.session.user.uid],
@@ -261,7 +261,7 @@ export default function HomePage(props: {
           break;
         }
       }
-      // CoverImage requests its native cache eagerly, even outside a scroll lane.
+      // Bound the initial shelf size.
       if (cards.size === 8) break;
     }
     return [...cards.values()];
@@ -296,7 +296,7 @@ export default function HomePage(props: {
       </div>
 
       {picks.length > 0 && homeFilter === "全部" && (
-        <section aria-label="编辑推荐" className="space-y-2 rounded-3xl bg-accent/5 p-3">
+        <section aria-label="编辑推荐" className="space-y-2">
           <h2 className="text-lg font-semibold">
             <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
               className="flex min-h-10 w-full items-center justify-between gap-1">
@@ -390,46 +390,19 @@ export default function HomePage(props: {
             ))}
           </div>
         ) : (
-          <div className="divide-y divide-hairline rounded-2xl bg-surface px-3">
+          <div className="jm-feed">
             {visibleCards.map((item, idx) => (
-              <div
-                key={`${item.aid}-${idx}`}
-                className="flex items-center gap-3 py-3"
-              >
-                <div className="relative h-[76px] w-[57px] flex-none overflow-hidden rounded-md bg-zinc-100">
-                  <CoverImage
-                    src={item.cover}
-                    alt={item.title}
-                    aid={item.aid}
-                    className="h-full w-full object-cover"
-                  />
+              <button key={`${item.aid}-${idx}`} type="button" disabled={!item.aid}
+                className="jm-row" onClick={() => item.aid && props.onOpenComic(item.aid)}>
+                <div className="relative h-[76px] w-[58px] shrink-0 overflow-hidden rounded-xl bg-zinc-50">
+                  <CoverImage src={item.cover} alt="" aid={item.aid} className="size-full object-cover" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <button
-                    type="button"
-                    className="line-clamp-2 w-full text-left text-[13px] font-medium text-zinc-900 hover:underline"
-                    onClick={() => item.aid && props.onOpenComic(item.aid)}
-                    disabled={!item.aid}
-                  >
-                    {item.title}
-                  </button>
-                  <div className="mt-1 truncate text-[11px] text-zinc-500">
-                    作者：{item.author || "未知"}
-                  </div>
-                  <div className="truncate font-mono text-[10px] tracking-wide text-zinc-400">
-                    AID：{item.aid || "—"}
-                  </div>
+                <div className="jm-copy">
+                  <div className="line-clamp-2 font-medium">{item.title}</div>
+                  <div className="mt-1 truncate text-sm text-zinc-600">{item.author || "未知作者"}</div>
                 </div>
-                <button
-                  type="button"
-                  className="flex h-9 w-9 flex-none items-center justify-center rounded-pill border border-zinc-300 text-zinc-500 hover:bg-zinc-50 disabled:opacity-60"
-                  onClick={() => item.aid && props.onOpenComic(item.aid)}
-                  disabled={!item.aid}
-                  aria-label="详情"
-                >
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
+                <ChevronRight size={16} className="shrink-0 text-zinc-400" />
+              </button>
             ))}
           </div>
         )}

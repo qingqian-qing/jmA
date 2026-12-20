@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 
 import { isCachedAid, useCachedAlbums } from "../cache/cachedAlbums";
@@ -47,6 +47,7 @@ async function fetchCover(src: string): Promise<string> {
 export default function CoverImage(props: CoverImageProps) {
   const source = props.src?.trim() ?? "";
   const cached = useCachedAlbums();
+  const placeholder = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [resolved, setResolved] = useState<{ source: string; url: string | null }>(() => ({
     source,
@@ -64,15 +65,25 @@ export default function CoverImage(props: CoverImageProps) {
       setResolved({ source, url: immediate });
       return;
     }
-    setResolved({ source, url: null });
-    void (async () => {
+    const load = async () => {
       try {
         const url = await fetchCover(source);
         if (!cancelled) setResolved({ source, url });
       } catch {
         if (!cancelled) setResolved({ source, url: source });
       }
-    })();
+    };
+    const node = placeholder.current;
+    if (node && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(entries => {
+        if (cancelled || !entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        void load();
+      }, { rootMargin: "320px 140px" });
+      observer.observe(node);
+      return () => { cancelled = true; observer.disconnect(); };
+    }
+    void load();
     return () => {
       cancelled = true;
     };
@@ -92,6 +103,7 @@ export default function CoverImage(props: CoverImageProps) {
     return (
       <>
         <div
+          ref={placeholder}
           className={`${props.className ?? ""} flex items-center justify-center bg-zinc-100 text-zinc-400`}
           role="img"
           aria-label={props.alt ? `${props.alt} 暂无封面` : "暂无封面"}

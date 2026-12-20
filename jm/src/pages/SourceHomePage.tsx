@@ -22,7 +22,8 @@ export default function SourceHomePage(props: {
 
   return (
     <main aria-label={source === "acfan" ? "A站视频" : "JM 漫画"} className="min-w-0 pb-4 text-zinc-900">
-      <header className="mb-4 flex justify-center">
+      <header className="mb-4 flex items-center justify-between pt-3">
+        <h1 className="jm-heading">首页</h1>
         <SourceSwitch />
       </header>
       {source === "acfan" ? (

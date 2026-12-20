@@ -198,6 +198,18 @@ function clearBackendSession(): void {
   })();
 }
 
+function tapFeedback(event: React.MouseEvent<HTMLDivElement>) {
+  if (!event.detail || !(event.target instanceof Element) || !event.target.closest('a,button') ||
+      !Element.prototype.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // A small fixed layer survives navigation without animating the scrolling feed.
+  const dot = document.createElement('span');
+  dot.setAttribute('aria-hidden', 'true');
+  dot.style.cssText = `position:fixed;pointer-events:none;z-index:90;left:${event.clientX - 22}px;top:${event.clientY - 22}px;width:44px;height:44px;border-radius:50%;background:rgb(var(--jm-accent)/.24)`;
+  document.body.append(dot);
+  const animation = dot.animate([{transform:'scale(.25)', opacity:1}, {transform:'scale(1.7)', opacity:0}], {duration:240,easing:'ease-out'});
+  animation.onfinish = animation.oncancel = () => dot.remove();
+}
+
 function HomeLayout(props: {
   session: Session;
   onLogout: () => void;
@@ -208,7 +220,7 @@ function HomeLayout(props: {
   const user = props.session.user;
 
   return (
-    <div className="safe-area-top home-mobile-safe-bottom min-h-screen bg-zinc-100 p-4 text-zinc-900 sm:p-6">
+    <div onClickCapture={tapFeedback} className="safe-area-top home-mobile-safe-bottom min-h-screen bg-zinc-100 p-4 text-zinc-900 sm:p-6">
       <div className="mx-auto flex w-full min-w-0 max-w-[900px] flex-col gap-4">
         <div className="hidden items-center justify-between rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-sm md:flex">
           <div className="flex flex-col">
@@ -362,7 +374,7 @@ function ReadingRoute(props: { session: Session }) {
           state: returnTo.fromPath ? { fromPath: returnTo.fromPath } : undefined,
         });
       }}
-      onGoHome={() => navigate(`/home/${homeSub}`)}
+      onGoHome={() => navigate('/home/home')}
       onOpenChapter={(nextId, nextTitle) =>
         navigate(buildReadingPath(workId, nextId, nextTitle), {
           replace: true,

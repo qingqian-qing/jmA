@@ -18,13 +18,16 @@ export default function SideNav(props: {
   return (
     <div className={bottom ? "mobile-bottom-nav fixed z-30" : "space-y-3"}>
       <nav aria-label="主导航" className={bottom ? "jm-dock" : "rounded-3xl bg-surface p-2"}>
-        {destinations.map(({path, label, ink}) => (
+        {destinations.filter(item => !bottom || item.path !== "search").map(({path, label, ink}) => (
           <NavLink key={path} to={`/home/${path}`} className={bottom ? "jm-destination" : "flex items-center gap-3 rounded-full p-3 text-sm aria-[current=page]:bg-accent/10"}>
             <span><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ink}/></svg></span>
             {label}
           </NavLink>
         ))}
       </nav>
+      {bottom && <NavLink className="jm-find" aria-label="搜索漫画" to="/home/search">
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></svg>
+      </NavLink>}
       {!bottom && user && (
         <section aria-label="登录信息" className="flex items-start gap-3 rounded-[20px] border border-hairline bg-surface/80 p-4">
           <span className="grid h-9 w-9 flex-none place-items-center rounded-full bg-accent/10 text-accent"><UserRound size={18} /></span>

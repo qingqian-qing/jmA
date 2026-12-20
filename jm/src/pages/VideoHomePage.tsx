@@ -45,7 +45,7 @@ const VideoCard = memo(function VideoCard(props: { video: AcfanVideo; onOpen: (v
     <button
       type="button"
       onClick={() => props.onOpen(video)}
-      className="group flex h-full min-w-0 w-full flex-col overflow-hidden rounded-2xl bg-surface text-left transition-colors active:bg-zinc-200"
+      className="jm-video group flex h-full min-w-0 w-full flex-col overflow-hidden rounded-2xl bg-surface text-left transition-colors active:bg-zinc-200"
     >
       <div className="relative aspect-video w-full flex-none overflow-hidden bg-zinc-200">
         <AcfanImage
@@ -94,7 +94,7 @@ const VideoCard = memo(function VideoCard(props: { video: AcfanVideo; onOpen: (v
 const VideoShelf = memo(function VideoShelf({ section, onOpen }: { section: AcfanSection; onOpen: (item: AcfanVideo) => void }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <section style={{ contentVisibility: "auto", containIntrinsicSize: "auto 460px" }}>
+    <section style={{ contentVisibility: "auto", containIntrinsicSize: "auto 440px" }}>
       <div className="mb-2 flex items-center gap-2">
         <h2 className="truncate text-lg font-semibold text-zinc-900">{section.title}</h2>
         {section.subtitle && (
@@ -112,7 +112,7 @@ const VideoShelf = memo(function VideoShelf({ section, onOpen }: { section: Acfa
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      <div className="jm-video-list grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {(expanded ? section.items : section.items.slice(0, 4)).map((video) => (
           <VideoCard key={video.id} video={video} onOpen={onOpen} />
         ))}

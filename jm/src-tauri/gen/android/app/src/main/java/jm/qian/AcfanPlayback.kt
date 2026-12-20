@@ -263,6 +263,7 @@ internal class AcfanPlayback(
     val max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
     var lastTap = 0L
     var lastX = 0f
+    var lastTapY = 0f
     val single = Runnable { if (!locked && !closed) view.performClick() }
     view.setOnTouchListener { _, e ->
       if (locked) {
@@ -281,15 +282,21 @@ internal class AcfanPlayback(
           start = player.currentPosition; target = start
           if (enabled) handler.postDelayed(hold, 400)
         }
-        MotionEvent.ACTION_POINTER_DOWN -> { stopHold(); drag = Drag.PINCH }
+        MotionEvent.ACTION_POINTER_DOWN -> {
+          stopHold()
+          handler.removeCallbacks(single)
+          lastTap = 0L
+          hud.visibility = View.GONE
+          drag = Drag.PINCH
+        }
         MotionEvent.ACTION_MOVE -> {
           val dx = e.rawX - x
           val dy = y - e.rawY
           if (drag == Drag.IDLE && maxOf(abs(dx), abs(dy)) > slop) {
             stopHold()
             drag = when {
+              !full && abs(dy) >= abs(dx) * 0.8f -> Drag.PAGE
               abs(dx) > abs(dy) -> if (enabled && player.duration > 0) Drag.SEEK else Drag.IGNORE
-              !full -> Drag.PAGE
               !enabled -> Drag.IGNORE
               e.x < view.width / 2 -> Drag.LIGHT
               else -> Drag.SOUND
@@ -331,17 +338,18 @@ internal class AcfanPlayback(
           if (e.actionMasked == MotionEvent.ACTION_UP) {
             if (drag == Drag.SEEK) player.seekTo(target)
             if (drag == Drag.IDLE) {
-              if (enabled && lastTap != 0L && e.eventTime - lastTap < 280 && abs(lastX - x) < dp(64)) {
+              if (enabled && lastTap != 0L && e.eventTime - lastTap < 280 && abs(lastX - x) < dp(64) && abs(lastTapY - y) < dp(64)) {
                 handler.removeCallbacks(single)
                 lastTap = 0L
                 val step = options.optInt("doubleTapSeek", 10).coerceIn(5, 60)
                 if (e.x < view.width / 3 || e.x > view.width * 2 / 3) {
+                  if (player.duration <= 0) return@setOnTouchListener true
                   val forward = e.x > view.width / 2
                   player.seekTo((player.currentPosition + (if (forward) step else -step) * 1000L).coerceIn(0L, player.duration.coerceAtLeast(0L)))
                   hint((if (forward) "快进 " else "后退 ") + step + " 秒")
                 } else if (player.playWhenReady) player.pause() else player.play()
               } else {
-                lastX = x; lastTap = e.eventTime
+                lastX = x; lastTapY = y; lastTap = e.eventTime
                 handler.postDelayed(single, if (enabled) 280L else 0L)
               }
             }
@@ -365,7 +373,7 @@ internal class AcfanPlayback(
       topMargin = origin[1] - parent[1] + y
     }
     if (!full) showInline()
-    if (options.remove("fullscreen") == true && inline.width > 1) setFullscreen(true)
+    if (inline.width > 1 && inline.height > 1 && options.remove("fullscreen") == true) setFullscreen(true)
   }
 
   private fun showInline() {
@@ -403,7 +411,7 @@ internal class AcfanPlayback(
 
   private fun armTimeout() {
     handler.removeCallbacks(timeout)
-    if (player.playWhenReady && (!rendered || player.playbackState == Player.STATE_BUFFERING)) {
+    if (player.playWhenReady && player.playbackState != Player.STATE_ENDED && (!rendered || player.playbackState == Player.STATE_BUFFERING)) {
       handler.postDelayed(timeout, 25000)
     }
   }

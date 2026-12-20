@@ -42,13 +42,13 @@ export default function LibraryPage(props: { session: Session; onAuthExpired: ()
   return (
     <main className="min-w-0 space-y-4 pb-5">
       <header className="flex items-center justify-between gap-2">
-        <h1 className="text-[28px] font-bold tracking-tight">资料库</h1>
+        <h1 className="text-[28px] font-bold tracking-tight">书架</h1>
         <div className="flex rounded-full bg-surface p-1 text-sm" role="group" aria-label="资料来源">
           {(["jm", "acfan"] as const).map(key => (
             <button key={key} type="button" aria-pressed={source === key}
               className="h-9 rounded-full px-3 text-zinc-600 aria-pressed:bg-accent/10 aria-pressed:font-semibold aria-pressed:text-accent"
               onClick={() => { if (source !== key) setParams({ source: key, tab }, { replace: true }); }}>
-              {key === "jm" ? "JM 漫画" : "A站视频"}
+              {key === "jm" ? "漫画" : "视频"}
             </button>
           ))}
         </div>
@@ -57,7 +57,7 @@ export default function LibraryPage(props: { session: Session; onAuthExpired: ()
         {tabs.map(({ id, title, icon: Icon }) => (
           <button key={id} type="button" aria-pressed={tab === id}
             className="flex h-11 flex-1 items-center justify-center gap-1.5 border-b-2 border-transparent text-sm text-zinc-600 aria-pressed:border-accent aria-pressed:font-semibold aria-pressed:text-accent"
-            onClick={() => { if (tab !== id) setParams({ source, tab: id }, { replace: true }); }}>
+            onClick={() => { if (tab !== id) setParams({ source, tab: id, scope: params.get("scope") ?? "local" }, { replace: true }); }}>
             <Icon size={16} />{id === "downloads" && !video ? "缓存" : title}
           </button>
         ))}
