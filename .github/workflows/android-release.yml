@@ -1,0 +1,78 @@
+name: android-release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "jm/**"
+      - ".github/workflows/android-release.yml"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android components
+        run: |
+          set -e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;35.0.0" "ndk;29.0.13846066"
+
+      - name: Install frontend deps
+        run: pnpm install --frozen-lockfile
+        working-directory: jm
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2.9.6" --locked
+
+      - name: Prepare signing key
+        run: |
+          set -e
+          KEYSTORE="$RUNNER_TEMP/jm-release.keystore"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass jmrelease -keypass jmrelease -alias jm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=jm"
+          cat > jm/src-tauri/keystore.properties <<EOF
+          storeFile=$KEYSTORE
+          storePassword=jmrelease
+          keyAlias=jm
+          keyPassword=jmrelease
+          EOF
+
+      - name: Build arm64 release APK
+        run: cargo tauri android build --apk --target aarch64 --ci
+        working-directory: jm
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
+          NDK_HOME: ${{ env.NDK_HOME }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jm-android-release-apk
+          path: jm/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
