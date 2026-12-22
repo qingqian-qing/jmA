@@ -13,14 +13,15 @@
 export type ThemeMode = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
-const KEY_THEME_MODE = "jm_theme_mode";
+import { applyThemePrefs, getThemePrefs, setThemePrefs } from "./themePrefs";
+
 const THEME_EVENT = "jm:theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 /** Mirrors `--jm-zinc-100` in index.css. */
 const WINDOW_BACKGROUND: Record<ResolvedTheme, string> = {
-  light: "#faf9f7",
-  dark: "#191714",
+  light: "#fef7ff",
+  dark: "#141218",
 };
 
 export function isThemeMode(value: unknown): value is ThemeMode {
@@ -28,13 +29,7 @@ export function isThemeMode(value: unknown): value is ThemeMode {
 }
 
 export function getThemeMode(): ThemeMode {
-  try {
-    const raw = localStorage.getItem(KEY_THEME_MODE);
-    if (isThemeMode(raw)) return raw;
-  } catch {
-    // localStorage unavailable
-  }
-  return "system";
+  return getThemePrefs().mode;
 }
 
 export function getSystemTheme(): ResolvedTheme {
@@ -53,16 +48,17 @@ let appliedTheme: ResolvedTheme | null = null;
 
 /** Applies `mode` to the document and returns the theme actually in effect. */
 export function applyTheme(mode: ThemeMode = getThemeMode()): ResolvedTheme {
+  applyThemePrefs();
   const resolved = resolveTheme(mode);
   const root = document.documentElement;
 
   root.classList.toggle("dark", resolved === "dark");
   root.dataset.theme = resolved;
   root.style.colorScheme = resolved;
-  root.style.backgroundColor = WINDOW_BACKGROUND[resolved];
+  root.style.backgroundColor = root.dataset.black === "1" && resolved === "dark" ? "#000000" : WINDOW_BACKGROUND[resolved];
 
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", WINDOW_BACKGROUND[resolved]);
+  if (meta) meta.setAttribute("content", root.style.backgroundColor);
 
   if (appliedTheme !== resolved) {
     appliedTheme = resolved;
@@ -76,12 +72,7 @@ export function getAppliedTheme(): ResolvedTheme {
 }
 
 export function setThemeMode(mode: ThemeMode): ResolvedTheme {
-  try {
-    if (mode === "system") localStorage.removeItem(KEY_THEME_MODE);
-    else localStorage.setItem(KEY_THEME_MODE, mode);
-  } catch {
-    // localStorage unavailable
-  }
+  setThemePrefs({ mode });
   const resolved = applyTheme(mode);
   dispatch();
   return resolved;
@@ -140,15 +131,12 @@ export function initTheme(): () => void {
   };
   media?.addEventListener("change", onSystemChange);
 
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== KEY_THEME_MODE) return;
-    applyTheme();
-    dispatch();
-  };
-  window.addEventListener("storage", onStorage);
+  // Theme preferences (高对比度、播放页深色…) share the same store.
+  const onPrefs = () => { applyTheme(); dispatch(); };
+  window.addEventListener("jm:theme-prefs", onPrefs);
 
   return () => {
     media?.removeEventListener("change", onSystemChange);
-    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("jm:theme-prefs", onPrefs);
   };
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useDetailTheme } from "../settings/dynamicColor";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Heart, ListVideo, Play } from "lucide-react";
 import Loading from "../components/Loading";
@@ -23,6 +24,7 @@ export default function VideoDetailPage() {
   const [reload, setReload] = useState(0);
   const [loaded, setDetail] = useState<{ id: string; video: AcfanDetail } | null>(null);
   const detail = loaded?.id === id ? loaded.video : null;
+  const detailTheme = useDetailTheme(detail?.cover || detail?.banner);
   const [episodes, setEpisodes] = useState<AcfanEpisode[]>([]);
   const [error, setError] = useState("");
   const [account, setAccount] = useState(acfanMe);
@@ -61,7 +63,7 @@ export default function VideoDetailPage() {
 
   const header = { title: "视频详情", back: () => navigate(-1), login };
   return (
-    <div className="safe-area-bottom min-h-screen bg-surface pt-[var(--safe-area-top)] text-zinc-900">
+    <div style={detailTheme.style} className={`safe-area-bottom min-h-screen pt-[var(--safe-area-top)] text-zinc-900 ${detailTheme.gradient ? "jm-detail-gradient" : "bg-surface"}`}>
       <div className="mx-auto w-full max-w-[1100px]">
         {detail ? (
           <Watch key={id} detail={detail} episodes={episodes} choose={choose} header={header} />

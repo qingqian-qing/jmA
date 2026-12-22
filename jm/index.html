@@ -5,7 +5,7 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#faf9f7" />
+    <meta name="theme-color" content="#fef7ff" />
     <!--
       Resolve the theme before the first paint so a dark-mode cold start never
       flashes the light window background. Keep in sync with src/settings/theme.ts.
@@ -13,18 +13,26 @@
     <script>
       (function () {
         try {
-          var stored = localStorage.getItem("jm_theme_mode");
+          var prefs = null;
+          try { prefs = JSON.parse(localStorage.getItem("jm_theme_prefs") || "null"); } catch (e) {}
+          var stored = prefs && (prefs.mode === "system" || prefs.mode === "light" || prefs.mode === "dark") ? prefs.mode : localStorage.getItem("jm_theme_mode");
           var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           var dark = stored === "dark" || (stored !== "light" && prefersDark);
           var root = document.documentElement;
           root.classList.toggle("dark", dark);
           root.dataset.theme = dark ? "dark" : "light";
           root.style.colorScheme = dark ? "dark" : "light";
-          root.style.backgroundColor = dark ? "#191714" : "#faf9f7";
+          var black = !!prefs && prefs.blackBackground === true && dark;
+          root.dataset.black = black ? "1" : "0";
+          root.dataset.playerDark = !prefs || prefs.alwaysDarkPlayer !== false ? "1" : "0";
+          root.dataset.dynamicDetail = prefs && prefs.dynamicDetail === true ? "1" : "0";
+          root.dataset.gradient = prefs && prefs.animatedGradient === true ? "1" : "0";
+          root.dataset.glass = !prefs || prefs.frostedGlass !== false ? "1" : "0";
+          root.style.backgroundColor = black ? "#000000" : dark ? "#141218" : "#fef7ff";
           var accent = localStorage.getItem("jm_accent");
-          root.dataset.accent = accent || "amber";
+          root.dataset.accent = accent || "purple";
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", dark ? "#191714" : "#faf9f7");
+          if (meta) meta.setAttribute("content", dark ? "#141218" : "#fef7ff");
         } catch (e) {
           /* ignore */
         }

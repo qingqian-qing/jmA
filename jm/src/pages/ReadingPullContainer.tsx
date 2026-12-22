@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type MutableRefObject,
   type ReactNode,
@@ -38,6 +39,9 @@ export default function ReadingPullContainer(props: {
   resetKey: string | number;
   rootRef?: Ref<HTMLDivElement>;
   className?: string;
+  style?: CSSProperties;
+  /** 分页 / 横向模式：关掉下拉刷新与上拉换章，只保留点击回调。 */
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const [touchAction, setTouchAction] = useState<"auto" | "pan-y" | "manipulation">("pan-y");
@@ -55,6 +59,10 @@ export default function ReadingPullContainer(props: {
   const lastPullUpDistanceRef = useRef(0);
 
   useEffect(() => {
+    if (props.disabled) {
+      setTouchAction("auto");
+      return;
+    }
     let raf = 0;
     const updateTouchAction = () => {
       if (raf) cancelAnimationFrame(raf);
@@ -73,7 +81,7 @@ export default function ReadingPullContainer(props: {
       window.removeEventListener("scroll", updateTouchAction);
       window.removeEventListener("resize", updateTouchAction);
     };
-  }, []);
+  }, [props.disabled]);
 
 
   useEffect(() => {
@@ -90,6 +98,7 @@ export default function ReadingPullContainer(props: {
   }, [pullUpDistance, pullingUp]);
 
   useEffect(() => {
+    if (props.disabled) return;
     setPullDistance(0);
     setPulling(false);
     setPullUpDistance(0);
@@ -103,11 +112,11 @@ export default function ReadingPullContainer(props: {
       window.clearTimeout(pullUpHideTimer.current);
       pullUpHideTimer.current = null;
     }
-  }, [props.resetKey]);
+  }, [props.disabled, props.resetKey]);
 
   useEffect(() => {
     const el = rootElRef.current;
-    if (!el) return;
+    if (!el || props.disabled) return;
 
     const onTouchStart = (event: TouchEvent) => {
       if (refreshing || props.loading) return;
@@ -236,7 +245,7 @@ export default function ReadingPullContainer(props: {
       el.removeEventListener("touchend", onTouchEnd);
       el.removeEventListener("touchcancel", onTouchCancel);
     };
-  }, [props.canPullUp, props.loading, props.onPullUp, props.onRefresh, refreshing]);
+  }, [props.canPullUp, props.disabled, props.loading, props.onPullUp, props.onRefresh, refreshing]);
 
   const setRootRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -255,7 +264,7 @@ export default function ReadingPullContainer(props: {
     <div
       ref={setRootRef}
       className={props.className}
-      style={{ touchAction }}
+      style={{ touchAction, ...props.style }}
       onClick={(e) => {
         if (pulling || refreshing || pullDistance > 0 || pullingUp || pullUpDistance > 0) return;
         props.onRootClick?.(e);
@@ -263,7 +272,7 @@ export default function ReadingPullContainer(props: {
     >
       {/* A mere touch at the top used to flash this bubble; only a real pull
           (`pullDistance > 0`) should show it. */}
-      {refreshing || pullDistance > 0 ? (
+      {!props.disabled && (refreshing || pullDistance > 0) ? (
         <div
           className="pointer-events-none absolute inset-x-0 top-[var(--safe-area-top,0px)] z-30 flex justify-center"
         >
@@ -286,7 +295,7 @@ export default function ReadingPullContainer(props: {
 
       {props.children}
 
-      {props.canPullUp && (pullingUp || pullUpDistance > 0) ? (
+      {!props.disabled && props.canPullUp && (pullingUp || pullUpDistance > 0) ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-[var(--safe-area-bottom,0px)] z-50 flex justify-center">
           <div
             className="inline-flex items-center gap-2 rounded-full bg-emerald-700/80 px-6 py-4 text-base text-white shadow-md backdrop-blur-md"

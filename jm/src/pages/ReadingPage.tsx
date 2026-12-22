@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, MouseEvent as ReactMouseEvent, SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, Info, RefreshCw } from "lucide-react";
 import type { Session } from "../auth/session";
@@ -20,7 +20,28 @@ import {
 } from "../platform/shell";
 import { startReadingClock } from "../stats/readingClock";
 import ReadingPageMenu from "./ReadingPageMenu";
+import type { ReadingMenuApi } from "./ReadingPageMenu";
 import ReadingPullContainer from "./ReadingPullContainer";
+import HorizontalReader from "../reading/HorizontalReader";
+import PagedReader from "../reading/PagedReader";
+import ReaderSettingsPanel from "../reading/ReaderSettingsPanel";
+import { nightModeOverlayStyle } from "../reading/nightMode";
+import { applyReaderOrientation, releaseReaderOrientation } from "../reading/orientation";
+import type { ChapterMeta, ProcessedMap, Ref } from "../reading/types";
+import { useProgressWriter } from "../reading/useProgressWriter";
+import { useReaderPrefs, useUpdateReaderPrefs } from "../reading/useReaderPrefs";
+import {
+  MAX_AUTO_SCROLL_SPEED,
+  MAX_AUTO_TURN_INTERVAL,
+  MIN_AUTO_SCROLL_SPEED,
+  MIN_AUTO_TURN_INTERVAL,
+  READER_BACKGROUNDS,
+  isHorizontalMode,
+  isPagedMode,
+  isRtlMode,
+  tapActionFor,
+} from "../settings/readerPrefs";
+import type { PageAnimation, PagedFit, ReaderOrientation, TapZone } from "../settings/readerPrefs";
 import {
   DEFAULT_READ_IMG_SCALE,
   getContinuousReading,
@@ -43,10 +64,6 @@ type LoadInfoStats = {
   inFlight: number;
   errors: number;
 };
-
-type ProcessedMap = Record<number, { url?: string; error?: string; retries?: number }>;
-
-type Ref<T> = { current: T };
 
 /**
  * Height of a page that has not been measured yet, used to size the virtual
@@ -407,12 +424,6 @@ const ReadingScheduler = memo(function ReadingScheduler(props: ReadingSchedulerP
   return null;
 });
 
-
-type ChapterMeta = {
-  chapterId: string;
-  chapterSort?: string;
-  chapterName: string;
-};
 
 type ReadingImageListProps = {
   seekRef?: Ref<((page: number) => void) | null>;
@@ -1115,8 +1126,14 @@ type ReadingSegmentActivity = {
   total: number;
 };
 
+type SegmentRenderMode = "vertical" | "paged" | "horizontal";
+
 const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
   seekRef?: Ref<((page: number) => void) | null>;
+  /** 分页模式：翻上一页 / 下一页（越界时交给上层进入相邻章节） */
+  turnRef?: Ref<((dir: 1 | -1) => void) | null>;
+  /** 横向连续模式：自动滚动用 */
+  scrollApiRef?: Ref<{ scrollBy: (dx: number) => void } | null>;
   session: Session;
   aid: string;
   adapter: ReadingAdapter;
@@ -1133,6 +1150,19 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
   onRegisterReload: (chapterId: string, reload: (() => Promise<void>) | null) => void;
   onRegisterReadKey: (chapterId: string, readKey: string | null) => void;
   sectionRef: (chapterId: string, node: HTMLElement | null) => void;
+  renderMode: SegmentRenderMode;
+  /** 只预加载图片、不渲染（分页模式下提前准备好的下一话） */
+  preloadOnly?: boolean;
+  /** 刚切换过阅读模式：回到切换前的那一页 */
+  resumePage?: number;
+  pageGap: number;
+  preloadCount: number;
+  pageAnimation: PageAnimation;
+  rtl: boolean;
+  pagedFit: PagedFit;
+  onReachEnd?: (dir: 1 | -1) => void;
+  hasPrevChapter?: boolean;
+  hasNextChapter?: boolean;
 }) {
   const chapterId = toNavigationId(props.chapterItem.id);
   const chapterTitle = formatChapterTitle(props.chapterItem);
@@ -1149,6 +1179,12 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
   const [pumpToken, setPumpToken] = useState(0);
   const [visibleWindow, setVisibleWindow] = useState({ start: 0, end: 0 });
   const [currentPage, setCurrentPage] = useState(1);
+  const [pagedPage, setPagedPage] = useState(1);
+  const [stripPage, setStripPage] = useState(1);
+  const pagedStartAppliedRef = useRef(false);
+  const isPaged = props.renderMode === "paged";
+  const isHorizontal = props.renderMode === "horizontal";
+  const isVertical = props.renderMode === "vertical";
 
   segmentConcurrencyRef.current = props.active
     ? Math.max(1, props.maxConcurrencyRef.current)
@@ -1170,6 +1206,12 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
       showToast: props.showToast,
     });
   const { loadInfoStats, errorCount } = useLoadInfoStats(processed, inflightCount, segmentNums);
+  const recordProgress = useProgressWriter({
+    aid: props.aid,
+    readTitle: props.readTitle,
+    coverUrl: props.coverUrl,
+    chapterMeta,
+  });
 
   useEffect(() => {
     if (props.active) setPumpToken((value) => value + 1);
@@ -1249,14 +1291,96 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
     [chapterId, chapterTitle, props.onActivity],
   );
 
+  const clampPage = useCallback(
+    (page: number) => Math.min(Math.max(1, Math.round(page)), Math.max(1, images.length)),
+    [images.length],
+  );
+
+  const effectiveStart = props.resumePage ?? props.startPage ?? 1;
+
+  // 分页：起始页只应用一次 —— 章节数据到位后才知道总页数。
+  useEffect(() => {
+    if (!isPaged || !images.length || pagedStartAppliedRef.current) return;
+    pagedStartAppliedRef.current = true;
+    setPagedPage(clampPage(effectiveStart));
+  }, [clampPage, effectiveStart, images.length, isPaged]);
+
+  const turnPaged = useCallback(
+    (dir: 1 | -1) => {
+      if (!images.length) return;
+      const next = pagedPage + dir;
+      if (next < 1 || next > images.length) {
+        props.onReachEnd?.(dir);
+        return;
+      }
+      setPagedPage(next);
+    },
+    [images.length, pagedPage, props.onReachEnd],
+  );
+
+  useEffect(() => {
+    const ref = props.turnRef;
+    if (!ref || !isPaged || !props.active) return undefined;
+    ref.current = turnPaged;
+    return () => {
+      ref.current = null;
+    };
+  }, [isPaged, props.active, props.turnRef, turnPaged]);
+
+  useEffect(() => {
+    const ref = props.seekRef;
+    if (!ref || !isPaged) return undefined;
+    ref.current = (page: number) => setPagedPage(clampPage(page));
+    return () => {
+      ref.current = null;
+    };
+  }, [clampPage, isPaged, props.seekRef]);
+
+  // 分页：页码驱动调度窗口、进度与「当前章节」上报。
+  useEffect(() => {
+    if (!isPaged || !images.length) return;
+    setCurrentPage(pagedPage);
+    handleWindowChange(pagedPage - 1, Math.min(images.length, pagedPage + props.preloadCount));
+    if (!props.active) return;
+    recordProgress(pagedPage);
+    handleActivePage(pagedPage, images.length);
+  }, [
+    handleActivePage,
+    handleWindowChange,
+    images.length,
+    isPaged,
+    pagedPage,
+    props.active,
+    props.preloadCount,
+    recordProgress,
+  ]);
+
+  // 横向连续：滚动位置决定页码。
+  useEffect(() => {
+    if (!isHorizontal || !images.length || !props.active) return;
+    recordProgress(stripPage);
+    handleActivePage(stripPage, images.length);
+  }, [handleActivePage, images.length, isHorizontal, props.active, recordProgress, stripPage]);
+
+  const schedulerPage = isPaged ? pagedPage : isHorizontal ? stripPage : currentPage;
+  const schedulerWindow = props.preloadOnly
+    ? { start: 0, end: Math.min(images.length, props.preloadCount) }
+    : visibleWindow;
+
   return (
     <section
       ref={(node) => props.sectionRef(chapterId, node)}
       data-reading-chapter={chapterId}
       data-reading-active={props.active ? "true" : "false"}
-      className="relative scroll-mt-4"
+      className={
+        props.preloadOnly
+          ? "hidden"
+          : isVertical
+            ? "relative scroll-mt-4"
+            : "relative h-full w-full"
+      }
     >
-      {props.showBoundary ? (
+      {props.showBoundary && isVertical ? (
         <div className="pointer-events-none sticky top-[calc(var(--safe-area-top,0px)+0.5rem)] z-20 mb-2 flex justify-center">
           <div className="rounded-pill bg-black/60 px-3 py-1 text-[11px] text-white shadow backdrop-blur">
             {chapterTitle}
@@ -1269,10 +1393,10 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
         aid={props.aid}
         chapterId={chapterId}
         adapter={props.adapter}
-        startPage={props.startPage}
-        currentPage={currentPage}
-        visibleStart={visibleWindow.start}
-        visibleEnd={visibleWindow.end}
+        startPage={isVertical ? effectiveStart : undefined}
+        currentPage={schedulerPage}
+        visibleStart={schedulerWindow.start}
+        visibleEnd={schedulerWindow.end}
         images={images}
         segmentNums={segmentNums}
         processedRef={processedRef}
@@ -1286,13 +1410,13 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
         onInflightChange={handleInflightChange}
       />
 
-      {loading ? (
+      {!props.preloadOnly && loading ? (
         <div className={`${images.length ? "" : "grid min-h-screen place-items-center"} rounded-lg bg-white p-3 text-sm text-zinc-600`}>
           <Loading />
         </div>
       ) : null}
 
-      {!loading && images.length === 0 ? (
+      {!props.preloadOnly && !loading && images.length === 0 ? (
         <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-zinc-600">
           {chapter ? "本话暂无图片" : "章节加载失败"}
           <button type="button" onClick={() => void loadChapter()} className="flex items-center gap-2 rounded-full bg-[#a74728] px-5 py-3 text-white">
@@ -1301,7 +1425,7 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
         </div>
       ) : null}
 
-      {props.active && !loading && chapter && images.length ? (
+      {!props.preloadOnly && props.active && !loading && chapter && images.length ? (
         <ReadingLoadInfo
           imagesLength={images.length}
           imgBase={getImgBase()}
@@ -1315,28 +1439,64 @@ const ReadingChapterSegment = memo(function ReadingChapterSegment(props: {
         />
       ) : null}
 
-      <ReadingImageList
-        seekRef={props.seekRef}
-        aid={props.aid}
-        chapterId={chapterId}
-        readTitle={props.readTitle}
-        coverUrl={props.coverUrl}
-        startPage={props.startPage}
-        images={images}
-        segmentNums={segmentNums}
-        chapterMeta={chapterMeta}
-        effectiveScale={props.effectiveScale}
-        defaultItemHeight={estimatePageHeight()}
-        itemGap={0}
-        overscan={12}
-        processed={processed}
-        inflightSet={inflightSet}
-        pageIndexRef={pageIndexRef}
-        onRetry={onRetry}
-        onPageChange={setCurrentPage}
-        onWindowChange={handleWindowChange}
-        onActivePage={handleActivePage}
-      />
+      {isVertical ? (
+        <ReadingImageList
+          seekRef={props.seekRef}
+          aid={props.aid}
+          chapterId={chapterId}
+          readTitle={props.readTitle}
+          coverUrl={props.coverUrl}
+          startPage={effectiveStart}
+          images={images}
+          segmentNums={segmentNums}
+          chapterMeta={chapterMeta}
+          effectiveScale={props.effectiveScale}
+          defaultItemHeight={estimatePageHeight()}
+          itemGap={props.pageGap}
+          overscan={props.preloadCount}
+          processed={processed}
+          inflightSet={inflightSet}
+          pageIndexRef={pageIndexRef}
+          onRetry={onRetry}
+          onPageChange={setCurrentPage}
+          onWindowChange={handleWindowChange}
+          onActivePage={handleActivePage}
+        />
+      ) : null}
+
+      {!props.preloadOnly && isPaged && !loading && images.length ? (
+        <PagedReader
+          images={images}
+          processed={processed}
+          page={pagedPage}
+          total={images.length}
+          animation={props.pageAnimation}
+          rtl={props.rtl}
+          fit={props.pagedFit}
+          onSwipe={turnPaged}
+          onRetry={onRetry}
+        />
+      ) : null}
+
+      {!props.preloadOnly && isHorizontal && !loading && images.length ? (
+        <HorizontalReader
+          images={images}
+          processed={processed}
+          total={images.length}
+          startPage={props.startPage}
+          fit={props.pagedFit}
+          pageGap={props.pageGap}
+          preloadCount={props.preloadCount}
+          onPageChange={setStripPage}
+          onWindowChange={handleWindowChange}
+          onRetry={onRetry}
+          onReachEnd={props.onReachEnd}
+          hasPrevChapter={props.hasPrevChapter}
+          hasNextChapter={props.hasNextChapter}
+          scrollApiRef={props.scrollApiRef}
+          seekRef={props.seekRef}
+        />
+      ) : null}
     </section>
   );
 });
@@ -1355,22 +1515,31 @@ export default function ReadingPage(props: {
   onGoHome: () => void;
   onOpenChapter: (chapterId: string, chapterTitle: string) => void;
 }) {
+  const prefs = useReaderPrefs();
+  const updatePrefs = useUpdateReaderPrefs();
+  const mode = prefs.mode;
+  const isPaged = isPagedMode(mode);
+  const isHorizontal = isHorizontalMode(mode);
+  const isVertical = !isPaged && !isHorizontal;
+  const rtl = isRtlMode(mode);
+  const renderMode: SegmentRenderMode = isPaged ? "paged" : isHorizontal ? "horizontal" : "vertical";
   const {
     wheelMultiplierRef,
     maxConcurrencyRef,
-    wheelMultiplier,
     localScale,
     setLocalScale,
     effectiveScale,
     handleLocalScaleChange,
     handleLocalScaleReset,
     handleLocalScaleFollow,
-    handleWheelMultiplierChange,
     continuousReading,
-    handleContinuousReadingChange,
   } = useReadSettingsState(props.aid);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const seekRef = useRef<((page: number) => void) | null>(null);
+  const turnRef = useRef<((dir: 1 | -1) => void) | null>(null);
+  const horizontalScrollRef = useRef<{ scrollBy: (dx: number) => void } | null>(null);
+  const menuApiRef = useRef<ReadingMenuApi | null>(null);
+  const lastWheelTurnRef = useRef(0);
   const leavingRef = useRef(false);
   const sectionRefs = useRef(new Map<string, HTMLElement>());
   const reloadRefs = useRef(new Map<string, () => Promise<void>>());
@@ -1378,6 +1547,9 @@ export default function ReadingPage(props: {
   const pendingAnchorRef = useRef<{ chapterId: string; top: number } | null>(null);
   const pendingScrollChapterRef = useRef<string | null>(null);
   const [headerVisible, setHeaderVisible] = useState(false);
+  const [autoTurning, setAutoTurning] = useState(false);
+  /** 切换阅读模式时记住「当前章节 + 当前页」，新模式就位后回到同一页。 */
+  const [resume, setResume] = useState<{ chapterId: string; page: number } | null>(null);
   const [volumeKeys, setVolumeKeys] = useState(() => getReadVolumeKeys());
   const [awake, setAwake] = useState(getReadAwake);
   const [immersive, setImmersiveState] = useState(() => getReadImmersive());
@@ -1420,11 +1592,11 @@ export default function ReadingPage(props: {
     [props.chapterId, sortedChapters],
   );
   const initialSegmentIndices = useMemo(() => {
-    if (!continuousReading || routeChapterIndex >= sortedChapters.length - 1) {
-      return [routeChapterIndex];
-    }
-    return [routeChapterIndex, routeChapterIndex + 1];
-  }, [continuousReading, routeChapterIndex, sortedChapters.length]);
+    const last = sortedChapters.length - 1;
+    if (isHorizontal) return [routeChapterIndex];
+    if (!continuousReading && !isPaged) return [routeChapterIndex];
+    return routeChapterIndex < last ? [routeChapterIndex, routeChapterIndex + 1] : [routeChapterIndex];
+  }, [continuousReading, isHorizontal, isPaged, routeChapterIndex, sortedChapters.length]);
   const [segmentIndices, setSegmentIndices] = useState<number[]>(initialSegmentIndices);
   const segmentIndicesRef = useRef(segmentIndices);
   const [activeActivity, setActiveActivity] = useState<ReadingSegmentActivity>({
@@ -1443,6 +1615,29 @@ export default function ReadingPage(props: {
       return next;
     },
     [sortedChapters.length],
+  );
+
+  /** 当前模式下，一章周围需要挂载哪些章节。 */
+  const segmentsAround = useCallback(
+    (index: number) => {
+      const last = sortedChapters.length - 1;
+      if (isPaged) return index < last ? [index, index + 1] : [index];
+      if (isHorizontal) return [index];
+      return continuousReading ? chapterWindow(index) : [index];
+    },
+    [chapterWindow, continuousReading, isHorizontal, isPaged, sortedChapters.length],
+  );
+
+  /** 进入一章时先挂载哪些章节（纵向连续模式保持原来的「本章 + 下一章」）。 */
+  const segmentsAtRoute = useCallback(
+    (index: number) => {
+      const last = sortedChapters.length - 1;
+      if (isHorizontal) return [index];
+      if (isPaged) return index < last ? [index, index + 1] : [index];
+      if (!continuousReading) return [index];
+      return index < last ? [index, index + 1] : [index];
+    },
+    [continuousReading, isHorizontal, isPaged, sortedChapters.length],
   );
 
   const commitSegmentIndices = useCallback((next: number[], anchorChapterId?: string) => {
@@ -1488,12 +1683,10 @@ export default function ReadingPage(props: {
     if (previousRouteKeyRef.current === routeKey) return;
     previousRouteKeyRef.current = routeKey;
     leavingRef.current = false;
-    const next =
-      continuousReading && routeChapterIndex < sortedChapters.length - 1
-        ? [routeChapterIndex, routeChapterIndex + 1]
-        : [routeChapterIndex];
+    const next = segmentsAtRoute(routeChapterIndex);
     pendingAnchorRef.current = null;
     pendingScrollChapterRef.current = null;
+    setResume(null);
     segmentIndicesRef.current = next;
     setSegmentIndices(next);
     setActiveActivity({
@@ -1504,18 +1697,18 @@ export default function ReadingPage(props: {
     });
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }, [
-    continuousReading,
     props.chapterId,
     props.chapterTitle,
     routeChapterIndex,
     routeKey,
-    sortedChapters.length,
+    segmentsAtRoute,
   ]);
 
   const previousContinuousReadingRef = useRef(continuousReading);
   useEffect(() => {
     if (previousContinuousReadingRef.current === continuousReading) return;
     previousContinuousReadingRef.current = continuousReading;
+    if (!isVertical) return;
     const activeIndex = sortedChapters.findIndex(
       (chapter) => toNavigationId(chapter.id) === activeActivity.chapterId,
     );
@@ -1529,6 +1722,36 @@ export default function ReadingPage(props: {
     chapterWindow,
     commitSegmentIndices,
     continuousReading,
+    isVertical,
+    sortedChapters,
+  ]);
+
+  // 切换阅读模式：留在当前章节，页面数据到位后跳到原来那一页。
+  const previousModeRef = useRef(mode);
+  useEffect(() => {
+    if (previousModeRef.current === mode) return;
+    previousModeRef.current = mode;
+    setAutoTurning(false);
+    const activeIndex = sortedChapters.findIndex(
+      (chapter) => toNavigationId(chapter.id) === activeActivity.chapterId,
+    );
+    const index = activeIndex >= 0 ? activeIndex : routeChapterIndex;
+    const chapterId = toNavigationId(sortedChapters[index]?.id);
+    pendingAnchorRef.current = null;
+    pendingScrollChapterRef.current = null;
+    setResume({ chapterId, page: activeActivity.page });
+    // 子组件的 effect 先于父组件执行：此时新模式的 seek 已经就位。
+    seekRef.current?.(activeActivity.page);
+    const next = segmentsAround(index);
+    segmentIndicesRef.current = next;
+    setSegmentIndices(next);
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [
+    activeActivity.chapterId,
+    activeActivity.page,
+    mode,
+    routeChapterIndex,
+    segmentsAround,
     sortedChapters,
   ]);
 
@@ -1574,15 +1797,28 @@ export default function ReadingPage(props: {
           ? prev
           : activity,
       );
-      if (!continuousReading) return;
       const activeIndex = sortedChapters.findIndex(
         (chapter) => toNavigationId(chapter.id) === activity.chapterId,
       );
       if (activeIndex >= 0) {
-        commitSegmentIndices(chapterWindow(activeIndex), activity.chapterId);
+        if (isVertical) {
+          if (continuousReading) {
+            commitSegmentIndices(chapterWindow(activeIndex), activity.chapterId);
+          }
+        } else {
+          // 分页 / 横向：只保留当前章（分页再预加载下一话），不靠滚动位置换章。
+          commitSegmentIndices(segmentsAround(activeIndex));
+        }
       }
     },
-    [chapterWindow, commitSegmentIndices, continuousReading, sortedChapters],
+    [
+      chapterWindow,
+      commitSegmentIndices,
+      continuousReading,
+      isVertical,
+      segmentsAround,
+      sortedChapters,
+    ],
   );
 
   const activeChapterIndex = useMemo(
@@ -1605,6 +1841,18 @@ export default function ReadingPage(props: {
       const targetIndex = sortedChapters.findIndex(
         (chapter) => toNavigationId(chapter.id) === chapterId,
       );
+      if (!isVertical) {
+        // 分页 / 横向：章节之间直接切换，不重载整个阅读器。
+        if (targetIndex < 0 || chapterId === activeActivity.chapterId) return;
+        showToast({
+          ok: true,
+          text: feedbackText ?? "正在切换到 " + chapterTitle,
+          durationMs: 1200,
+        });
+        commitSegmentIndices(segmentsAround(targetIndex));
+        setActiveActivity({ chapterId, chapterTitle, page: 1, total: 0 });
+        return;
+      }
       if (chapterId === activeActivity.chapterId) {
         sectionRefs.current.get(chapterId)?.scrollIntoView({ behavior: "instant", block: "start" });
         return;
@@ -1638,10 +1886,30 @@ export default function ReadingPage(props: {
       chapterWindow,
       commitSegmentIndices,
       continuousReading,
+      isVertical,
       props.onOpenChapter,
+      segmentsAround,
       showToast,
       sortedChapters,
     ],
+  );
+
+  /** 分页 / 横向模式下翻过章节边界：进入相邻章节的第一页。 */
+  const handleReachEnd = useCallback(
+    (dir: 1 | -1) => {
+      const activeIndex = sortedChapters.findIndex(
+        (chapter) => toNavigationId(chapter.id) === activeActivity.chapterId,
+      );
+      const target = dir > 0 ? sortedChapters[activeIndex + 1] : sortedChapters[activeIndex - 1];
+      if (!target) return;
+      const title = formatChapterTitle(target);
+      handleOpenChapter(
+        toNavigationId(target.id),
+        title,
+        (dir > 0 ? "进入下一话 " : "回到上一话 ") + title,
+      );
+    },
+    [activeActivity.chapterId, handleOpenChapter, sortedChapters],
   );
 
   const rootAid = props.aid;
@@ -1691,6 +1959,21 @@ export default function ReadingPage(props: {
       let deltaPx = event.deltaY;
       if (event.deltaMode === 1) deltaPx *= 16;
       else if (event.deltaMode === 2) deltaPx *= window.innerHeight;
+      if (isPaged) {
+        if (Math.abs(deltaPx) < 4) return;
+        event.preventDefault();
+        const now = Date.now();
+        if (now - lastWheelTurnRef.current < 220) return;
+        lastWheelTurnRef.current = now;
+        turnRef.current?.(deltaPx > 0 ? 1 : -1);
+        return;
+      }
+      if (isHorizontal) {
+        if (Math.abs(deltaPx) < 4) return;
+        event.preventDefault();
+        horizontalScrollRef.current?.scrollBy(deltaPx * wheelMultiplierRef.current);
+        return;
+      }
       if (event.deltaMode !== 1 && Math.abs(deltaPx) < 60) return;
       event.preventDefault();
       window.scrollBy({
@@ -1701,7 +1984,7 @@ export default function ReadingPage(props: {
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, [wheelMultiplierRef]);
+  }, [isHorizontal, isPaged, wheelMultiplierRef]);
 
   const triggerMenu = useCallback(() => setHeaderVisible((visible) => !visible), []);
   const showMenu = useCallback(() => setHeaderVisible(true), []);
@@ -1741,6 +2024,7 @@ export default function ReadingPage(props: {
   useEffect(() => {
     if (!headerVisible) return;
     return registerBackHandler(() => {
+      if (menuApiRef.current?.closeTop()) return true;
       setHeaderVisible(false);
       return true;
     });
@@ -1764,11 +2048,15 @@ export default function ReadingPage(props: {
     }
     setVolumeKeyPaging((delta) => {
       if (leavingRef.current) return;
+      if (isPaged) {
+        turnRef.current?.(delta);
+        return;
+      }
       const step = Math.round(window.innerHeight * getPageStep() / 100);
       window.scrollBy({ top: delta * step, left: 0, behavior: "smooth" });
     });
     return () => setVolumeKeyPaging(null);
-  }, [volumeKeys]);
+  }, [isPaged, volumeKeys]);
 
   /**
    * Layout effect on purpose: the listener has to be live before the reader is
@@ -1782,6 +2070,11 @@ export default function ReadingPage(props: {
       if (event.defaultPrevented || event.isComposing || isEditingKeyTarget(event.target)) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        if (menuApiRef.current?.closeTop()) return;
+        if (headerVisible) {
+          setHeaderVisible(false);
+          return;
+        }
         showMenu();
         return;
       }
@@ -1795,6 +2088,12 @@ export default function ReadingPage(props: {
         window.matchMedia("(min-width: 768px)").matches
       ) {
         event.preventDefault();
+        if (isPaged) {
+          // 分页模式：方向键翻页；从右到左时左右对调。
+          const forward = event.key === "ArrowRight";
+          turnRef.current?.((forward && !rtl) || (!forward && rtl) ? 1 : -1);
+          return;
+        }
         const target = event.key === "ArrowLeft" ? previousChapter : nextChapter;
         if (target) {
           const title = formatChapterTitle(target);
@@ -1820,72 +2119,208 @@ export default function ReadingPage(props: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleBack, handleOpenChapter, nextChapter, previousChapter, showMenu]);
+  }, [handleBack, handleOpenChapter, headerVisible, isPaged, nextChapter, previousChapter, rtl, showMenu]);
 
   const handleRefresh = useCallback(async () => {
     const reload = reloadRefs.current.get(activeActivity.chapterId);
     if (reload) await reload();
   }, [activeActivity.chapterId]);
 
+  /** 自动翻页：分页按间隔翻页，连续按速度滚动；菜单打开时暂停。 */
+  useEffect(() => {
+    if (!autoTurning || headerVisible) return undefined;
+    if (isPaged) {
+      const id = window.setInterval(() => turnRef.current?.(1), prefs.autoTurnInterval * 1000);
+      return () => window.clearInterval(id);
+    }
+    let raf = 0;
+    let last = performance.now();
+    const pxPerSecond = prefs.autoScrollSpeed * 60;
+    const step = (now: number) => {
+      const dt = Math.min(100, Math.max(0, now - last));
+      last = now;
+      const delta = (pxPerSecond * dt) / 1000;
+      if (isHorizontal) horizontalScrollRef.current?.scrollBy(delta);
+      else window.scrollBy({ top: delta, left: 0, behavior: "auto" });
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [
+    autoTurning,
+    headerVisible,
+    isHorizontal,
+    isPaged,
+    prefs.autoScrollSpeed,
+    prefs.autoTurnInterval,
+  ]);
+
+  /** 阅读期间锁定屏幕方向；离开时交还给系统。 */
+  useEffect(() => {
+    applyReaderOrientation(prefs.orientation);
+    return () => releaseReaderOrientation();
+  }, [prefs.orientation]);
+
+  const handleRootClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("button, a, input, select, textarea")) return;
+      const x = event.clientX;
+      const y = event.clientY;
+      if (!isVertical) {
+        if (headerVisible) {
+          setHeaderVisible(false);
+          return;
+        }
+        if (isPaged) {
+          const width = window.innerWidth || 1;
+          const zone: TapZone = x < width / 3 ? "left" : x > (width * 2) / 3 ? "right" : "center";
+          const action = tapActionFor(prefs, zone, rtl);
+          if (action === "menu") triggerMenu();
+          else if (action === "next") turnRef.current?.(1);
+          else if (action === "prev") turnRef.current?.(-1);
+          return;
+        }
+      }
+      const inCenter =
+        x > window.innerWidth * 0.15 &&
+        x < window.innerWidth * 0.85 &&
+        y > window.innerHeight * 0.2 &&
+        y < window.innerHeight * 0.85;
+      if (inCenter) triggerMenu();
+    },
+    [headerVisible, isPaged, isVertical, prefs, rtl, triggerMenu],
+  );
+
+  const cycleOrientation = useCallback(() => {
+    const order: ReaderOrientation[] = ["portrait", "landscape", "auto"];
+    const next = order[(order.indexOf(prefs.orientation) + 1) % order.length];
+    updatePrefs({ orientation: next });
+  }, [prefs.orientation, updatePrefs]);
+
+  const handleAutoTurnDelta = useCallback(
+    (delta: number) => {
+      if (isPaged) {
+        updatePrefs({
+          autoTurnInterval: Math.min(
+            MAX_AUTO_TURN_INTERVAL,
+            Math.max(MIN_AUTO_TURN_INTERVAL, prefs.autoTurnInterval + delta),
+          ),
+        });
+        return;
+      }
+      updatePrefs({
+        autoScrollSpeed: Math.min(
+          MAX_AUTO_SCROLL_SPEED,
+          Math.max(MIN_AUTO_SCROLL_SPEED, prefs.autoScrollSpeed + delta),
+        ),
+      });
+    },
+    [isPaged, prefs.autoScrollSpeed, prefs.autoTurnInterval, updatePrefs],
+  );
+
+  const handlePrevChapter = useCallback(() => {
+    if (!previousChapter) return;
+    handleOpenChapter(toNavigationId(previousChapter.id), formatChapterTitle(previousChapter));
+  }, [handleOpenChapter, previousChapter]);
+
+  const handleNextChapter = useCallback(() => {
+    if (!nextChapter) return;
+    handleOpenChapter(toNavigationId(nextChapter.id), formatChapterTitle(nextChapter));
+  }, [handleOpenChapter, nextChapter]);
+
+  const background =
+    READER_BACKGROUNDS.find((item) => item.value === prefs.background)?.color ?? "#f4f4f5";
+  const nightStyle = nightModeOverlayStyle(prefs);
+
   return (
     <ReadingPullContainer
       rootRef={rootRef}
-      className="safe-area-top safe-area-bottom select-none relative min-h-screen bg-zinc-100 p-4 text-zinc-900 sm:p-6"
+      className={
+        isVertical
+          ? "safe-area-top safe-area-bottom select-none relative min-h-screen p-4 text-zinc-900 sm:p-6"
+          : "safe-area-top safe-area-bottom select-none relative h-[100dvh] overflow-hidden text-zinc-900"
+      }
+      style={{ background }}
       loading={false}
       onRefresh={handleRefresh}
-      canPullUp={Boolean(nextChapter)}
+      canPullUp={isVertical && Boolean(nextChapter)}
       onPullUp={() => {
         if (nextChapter) {
           handleOpenChapter(toNavigationId(nextChapter.id), formatChapterTitle(nextChapter));
         }
       }}
+      disabled={!isVertical}
       resetKey={props.chapterId + "-" + (continuousReading ? "continuous" : "single")}
-      onRootClick={(event) => {
-        const target = event.target as HTMLElement | null;
-        if (target?.closest("button, a, input, select, textarea")) return;
-        const x = (event as unknown as MouseEvent).clientX;
-        const y = (event as unknown as MouseEvent).clientY;
-        const inCenter =
-          x > window.innerWidth * 0.15 &&
-          x < window.innerWidth * 0.85 &&
-          y > window.innerHeight * 0.2 &&
-          y < window.innerHeight * 0.85;
-        if (inCenter) triggerMenu();
-      }}
+      onRootClick={handleRootClick}
     >
-      <div className="mx-auto flex w-full min-w-0 max-w-[900px] flex-col gap-4">
+      <div
+        className={
+          isVertical
+            ? "mx-auto flex w-full min-w-0 max-w-[900px] flex-col gap-4"
+            : "h-full w-full"
+        }
+      >
         <ReadingPageMenu
+          visible={headerVisible}
           title={localFavTitle}
+          chapterTitle={activeActivity.chapterTitle}
           page={activeActivity.page}
           total={activeActivity.total}
           onSeek={(page) => seekRef.current?.(page)}
-          visible={headerVisible}
-          chapterTitle={activeActivity.chapterTitle}
           chapters={sortedChapters}
           chapterId={activeActivity.chapterId}
           onOpenChapter={handleOpenChapter}
-          onGoHome={handleGoHome}
+          onPrevChapter={handlePrevChapter}
+          onNextChapter={handleNextChapter}
+          hasPrevChapter={Boolean(previousChapter)}
+          hasNextChapter={Boolean(nextChapter)}
           onBack={handleBack}
           backLabel={props.backLabel}
+          onGoHome={handleGoHome}
           onClose={() => setHeaderVisible(false)}
-          localScale={localScale}
-          effectiveScale={effectiveScale}
-          minScalePercent={Math.round(MIN_READ_IMG_SCALE * 100)}
-          maxScalePercent={Math.round(MAX_READ_IMG_SCALE * 100)}
-          defaultScalePercent={Math.round(DEFAULT_READ_IMG_SCALE * 100)}
-          onLocalScaleChange={handleLocalScaleChange}
-          onLocalScaleReset={handleLocalScaleReset}
-          onLocalScaleFollow={handleLocalScaleFollow}
-          wheelMultiplier={wheelMultiplier}
-          onWheelMultiplierChange={handleWheelMultiplierChange}
-          continuousReading={continuousReading}
-          onContinuousReadingChange={handleContinuousReadingChange}
+          nightMode={prefs.nightMode}
+          onToggleNightMode={() => updatePrefs({ nightMode: !prefs.nightMode })}
+          orientation={prefs.orientation}
+          onCycleOrientation={cycleOrientation}
+          autoTurning={autoTurning}
+          onToggleAutoTurn={() => setAutoTurning((value) => !value)}
+          autoTurnTitle={isPaged ? "自动翻页间隔" : "自动滚动速度"}
+          autoTurnValue={isPaged ? prefs.autoTurnInterval : prefs.autoScrollSpeed}
+          autoTurnUnit={isPaged ? " 秒" : ""}
+          onAutoTurnDelta={handleAutoTurnDelta}
+          onStopAutoTurn={() => setAutoTurning(false)}
+          settingsPanel={
+            <ReaderSettingsPanel
+              bookScale={{
+                local: localScale,
+                effective: effectiveScale,
+                minPercent: Math.round(MIN_READ_IMG_SCALE * 100),
+                maxPercent: Math.round(MAX_READ_IMG_SCALE * 100),
+                defaultPercent: Math.round(DEFAULT_READ_IMG_SCALE * 100),
+                onChange: handleLocalScaleChange,
+                onReset: handleLocalScaleReset,
+                onFollow: handleLocalScaleFollow,
+              }}
+            />
+          }
+          apiRef={menuApiRef}
         />
+
+        {nightStyle ? (
+          <div
+            data-reader-night="true"
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-20"
+            style={nightStyle}
+          />
+        ) : null}
 
         {segmentIndices.map((chapterIndex) => {
           const chapterItem = sortedChapters[chapterIndex];
           if (!chapterItem) return null;
           const chapterId = toNavigationId(chapterItem.id);
+          const isActive = chapterId === activeActivity.chapterId;
           return (
             <ReadingChapterSegment
               key={chapterId}
@@ -1893,12 +2328,12 @@ export default function ReadingPage(props: {
               aid={props.aid}
               adapter={adapter}
               chapterItem={chapterItem}
-              seekRef={chapterId === activeActivity.chapterId ? seekRef : undefined}
+              seekRef={isActive ? seekRef : undefined}
               startPage={chapterId === props.chapterId && activeActivity.chapterId === chapterId && !activeActivity.total ? props.startPage : undefined}
               readTitle={localFavTitle}
               coverUrl={coverUrl}
               effectiveScale={effectiveScale}
-              active={chapterId === activeActivity.chapterId}
+              active={isActive}
               showBoundary={continuousReading}
               maxConcurrencyRef={maxConcurrencyRef}
               showToast={showToast}
@@ -1906,13 +2341,29 @@ export default function ReadingPage(props: {
               onRegisterReload={handleRegisterReload}
               onRegisterReadKey={handleRegisterReadKey}
               sectionRef={handleSectionRef}
+              renderMode={renderMode}
+              preloadOnly={!isVertical && !isActive}
+              resumePage={resume?.chapterId === chapterId ? resume.page : undefined}
+              pageGap={prefs.pageGap}
+              preloadCount={prefs.preloadCount}
+              pageAnimation={prefs.pageAnimation}
+              rtl={rtl}
+              pagedFit={prefs.pagedFit}
+              turnRef={isActive ? turnRef : undefined}
+              scrollApiRef={isActive && isHorizontal ? horizontalScrollRef : undefined}
+              onReachEnd={isActive ? handleReachEnd : undefined}
+              hasPrevChapter={Boolean(previousChapter)}
+              hasNextChapter={Boolean(nextChapter)}
             />
           );
         })}
 
-        {activeActivity.total > 0 ? (
-          <div className="glass-scrim fixed bottom-[calc(var(--safe-area-bottom,0px)+1.5rem)] right-[calc(var(--safe-area-right,0px)+1rem)] z-30 rounded-full px-3 py-1 text-xs tabular-nums text-white">
-            {activeActivity.page}/{activeActivity.total}
+        {prefs.showPageNumber && activeActivity.total > 0 ? (
+          <div
+            data-reader-page-hint="true"
+            className="glass-scrim pointer-events-none fixed left-[calc(var(--safe-area-left,0px)+0.75rem)] top-[calc(var(--safe-area-top,0px)+0.75rem)] z-30 max-w-[70vw] truncate rounded-full px-3 py-1 text-xs tabular-nums text-white"
+          >
+            {activeActivity.chapterTitle} · {activeActivity.page}/{activeActivity.total}
           </div>
         ) : null}
       </div>

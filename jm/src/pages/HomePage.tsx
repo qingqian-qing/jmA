@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import useSWR from "swr";
-import { ChevronRight, RefreshCw, Search } from "lucide-react";
+import { Check, Clock3, History, RefreshCw, Search, SlidersHorizontal, Sparkles } from "lucide-react";
 
 import type { Session } from "../auth/session";
 import { isAuthExpiredError } from "../auth/errors";
 import CoverImage from "../components/CoverImage";
 import EmptyState from "../components/EmptyState";
-import ListViewToggle from "../components/ListViewToggle";
-import Loading from "../components/Loading";
 import { homeSearchClass, homeTabClass } from "../components/SourceSwitch";
+import { HomeSection, HomeShelf, HomeTile } from "../components/HomeSection";
+import HomeLayoutEditor from "../components/HomeLayoutEditor";
 import { getImgBase } from "../config/endpoints";
 import { type ViewMode, usePersistedViewMode } from "../hooks/usePersistedViewMode";
 import { readJsonStorage, readStorage, removeStorage, writeJsonStorage, writeStorage } from "../utils/storage";
+import { getAllReadProgress, READ_PROGRESS_EVENT } from "../reading/progress";
+import { useHomeLayout } from "../settings/homeLayout";
 
 type RawRecord = Record<string, unknown>;
 
@@ -176,13 +178,13 @@ export default function HomePage(props: {
   onAuthExpired: () => void;
   onOpenComic: (aid: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   // Survives opening a comic and coming back — and an Android process kill.
   const [homeFilter, setHomeFilter] = useState<string>(() => readStorage("jm_home_filter") ?? "全部");
   useEffect(() => {
     writeStorage("jm_home_filter", homeFilter);
   }, [homeFilter]);
-  const [viewMode, setViewMode] = usePersistedViewMode(HOME_VIEW_KEY, "list");
+  const [viewMode] = usePersistedViewMode(HOME_VIEW_KEY, "list");
+  const navigate = useNavigate();
   const latestFallback = useMemo(
     () => loadLatestFallback(props.session.user.uid),
     [props.session.user.uid],
@@ -267,6 +269,61 @@ export default function HomePage(props: {
     return [...cards.values()];
   }, [promote]);
 
+  const [progressTick, setProgressTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setProgressTick((value) => value + 1);
+    window.addEventListener(READ_PROGRESS_EVENT, refresh);
+    return () => window.removeEventListener(READ_PROGRESS_EVENT, refresh);
+  }, []);
+  const continueItems = useMemo(
+    () => getAllReadProgress().filter((item) => item.source === "jm").slice(0, 12),
+    [progressTick],
+  );
+  const sectionIds = ["continue", "picks", "latest"];
+  const { layout, visible, update, reset } = useHomeLayout("jm", sectionIds);
+  const [editing, setEditing] = useState(false);
+  const sectionTitles: Record<string, string> = {
+    continue: "继续阅读",
+    picks: "编辑推荐",
+    latest: "最近更新",
+  };
+
+  const shelves = {
+    continue: (
+      <HomeSection icon={<History size={20} aria-hidden />} title="继续阅读" count={continueItems.length}
+        onOpen={() => navigate("/home/library?tab=history")}>
+        <HomeShelf label="继续阅读">
+          {continueItems.map((item) => (
+            <HomeTile key={item.aid} title={item.title || `AID ${item.aid}`}
+              onClick={() => item.aid && props.onOpenComic(item.aid)}
+              cover={<CoverImage src={item.coverUrl} alt="" aid={item.aid} className="size-full object-cover" />} />
+          ))}
+        </HomeShelf>
+      </HomeSection>
+    ),
+    picks: (
+      <HomeSection icon={<Sparkles size={20} aria-hidden />} title="编辑推荐" count={picks.length}>
+        <HomeShelf label="编辑推荐">
+          {picks.map((card) => (
+            <HomeTile key={card.aid} title={card.title} onClick={() => props.onOpenComic(card.aid)}
+              cover={<CoverImage src={card.cover} aid={card.aid} alt="" className="size-full object-cover" />} />
+          ))}
+        </HomeShelf>
+      </HomeSection>
+    ),
+    latest: (
+      <HomeSection icon={<Clock3 size={20} aria-hidden />} title={homeFilter === "全部" ? "最近更新" : homeFilter}
+        count={visibleCards.length}>
+        <div className="grid grid-cols-3 gap-3 px-4 pb-4 pt-1">
+          {visibleCards.map((item, idx) => (
+            <HomeTile fluid key={`${item.aid}-${idx}`} title={item.title} onClick={() => item.aid && props.onOpenComic(item.aid)}
+              cover={<CoverImage src={item.cover} aid={item.aid} alt="" className="size-full object-cover" />} />
+          ))}
+        </div>
+      </HomeSection>
+    ),
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
@@ -274,161 +331,62 @@ export default function HomePage(props: {
           <Search className="h-4 w-4 flex-none" aria-hidden="true" />
           <span className="truncate">搜索漫画、作者或车号</span>
         </Link>
+        <button type="button" aria-label="编辑主页" title="编辑主页" aria-pressed={editing}
+          onClick={() => setEditing((value) => !value)}
+          className="jm-circle">
+          {editing ? <Check size={18} aria-hidden /> : <SlidersHorizontal size={18} aria-hidden />}
+        </button>
         <button type="button" aria-label="刷新最新更新" title="刷新最新更新"
           onClick={() => void Promise.allSettled([refreshLatest(), refreshPromote()])} disabled={latestValidating}
-          className="grid size-11 flex-none place-items-center rounded-full bg-surface text-zinc-700 hover:bg-zinc-200 disabled:opacity-60">
+          className="jm-circle">
           <RefreshCw className={`h-[18px] w-[18px] ${latestValidating ? "animate-spin" : ""}`} aria-hidden="true" />
         </button>
       </div>
 
-      <div className="flex items-center gap-1 overflow-x-auto !overscroll-y-auto" role="group" aria-label="漫画分类">
-        {HOME_FILTERS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            onClick={() => setHomeFilter(name)}
-            aria-pressed={homeFilter === name}
-            className={homeTabClass}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-
-      {picks.length > 0 && homeFilter === "全部" && (
-        <section aria-label="编辑推荐" className="space-y-2">
-          <h2 className="text-lg font-semibold">
-            <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-              className="flex min-h-10 w-full items-center justify-between gap-1">
-              编辑推荐 <ChevronRight className={`size-4 text-zinc-500 transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />
-            </button>
-          </h2>
-          <div className={expanded ? "grid grid-cols-3 gap-3 sm:grid-cols-5" : "flex gap-3 overflow-x-auto !overscroll-y-auto"}>
-            {picks.map((card) => (
-              <button key={card.aid} type="button" onClick={() => props.onOpenComic(card.aid)}
-                className={`min-w-0 space-y-2 text-left ${expanded ? "" : "w-[30%] max-w-36 flex-none"}`}>
-                <div className="aspect-[3/4] overflow-hidden rounded-[14px] bg-zinc-200">
-                  <CoverImage src={card.cover} aid={card.aid} alt="" className="h-full w-full object-cover" />
-                </div>
-                <span className="block truncate text-[13px] font-medium">{card.title}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-        <h2 className="text-lg font-semibold" title={`${visibleCards.length}/${latestCards.length}`}>{homeFilter === "全部" ? "最近更新" : homeFilter}<span className="ml-2 text-xs font-medium tabular-nums text-accent">{latest && visibleCards.length}</span></h2>
-        <ListViewToggle value={viewMode} onChange={setViewMode} />
-      </div>
-
-      {latestErrorText && latest === null ? (
-        <EmptyState
-          title="最近更新加载失败"
-          description={latestErrorText}
-          action={
-            <button
-              type="button"
-              onClick={() => void refreshLatest()}
-              className="h-9 rounded-pill bg-zinc-900 px-4 text-xs font-medium text-white hover:bg-zinc-800"
-            >
-              重新加载
-            </button>
-          }
-        />
-      ) : latest === null ? (
-        <HomeLatestSkeleton viewMode={viewMode} />
-      ) : latestCards.length === 0 ? (
-        <EmptyState title="暂无更新" description="稍后刷新，或去搜索页发现更多作品。" />
-      ) : visibleCards.length === 0 ? (
-        <EmptyState
-          title={`没有“${homeFilter}”分类的作品`}
-          description="当前最近更新中没有匹配内容，可以清除筛选查看全部。"
-          action={
-            <button
-              type="button"
-              onClick={() => setHomeFilter("全部")}
-              className="h-9 rounded-pill border border-zinc-300 px-4 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
-            >
-              清除筛选
-            </button>
-          }
-        />
+      {editing ? (
+        <HomeLayoutEditor layout={layout} titles={sectionTitles} onChange={update} onReset={reset}
+          onDone={() => setEditing(false)} />
       ) : (
         <>
-        {viewMode === "card" ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {visibleCards.map((item, idx) => (
-              <div key={`${item.aid}-${idx}`} className="flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-2xl bg-surface pb-3">
-                <button
-                  type="button"
-                  className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-200"
-                  onClick={() => item.aid && props.onOpenComic(item.aid)}
-                  disabled={!item.aid}
-                >
-                  <CoverImage
-                    src={item.cover}
-                    alt={item.title}
-                    aid={item.aid}
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="absolute bottom-2 right-2 rounded-pill bg-black/55 px-2 py-[3px] font-mono text-[10px] tracking-wider text-white">
-                    #{item.aid || "—"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="line-clamp-2 px-2.5 text-left text-[13px] font-semibold leading-snug text-zinc-900 hover:underline"
-                  onClick={() => item.aid && props.onOpenComic(item.aid)}
-                  disabled={!item.aid}
-                >
-                  {item.title}
-                </button>
-                <div className="mt-auto truncate px-2.5 text-xs text-zinc-600">
-                  {item.author || "未知作者"}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="jm-feed">
-            {visibleCards.map((item, idx) => (
-              <button key={`${item.aid}-${idx}`} type="button" disabled={!item.aid}
-                className="jm-row" onClick={() => item.aid && props.onOpenComic(item.aid)}>
-                <div className="relative h-[76px] w-[58px] shrink-0 overflow-hidden rounded-xl bg-zinc-50">
-                  <CoverImage src={item.cover} alt="" aid={item.aid} className="size-full object-cover" />
-                </div>
-                <div className="jm-copy">
-                  <div className="line-clamp-2 font-medium">{item.title}</div>
-                  <div className="mt-1 truncate text-sm text-zinc-600">{item.author || "未知作者"}</div>
-                </div>
-                <ChevronRight size={16} className="shrink-0 text-zinc-400" />
+          <div className="flex items-center gap-1 overflow-x-auto !overscroll-y-auto" role="group" aria-label="漫画分类">
+            {HOME_FILTERS.map((name) => (
+              <button key={name} type="button" onClick={() => setHomeFilter(name)} aria-pressed={homeFilter === name} className={homeTabClass}>
+                {name}
               </button>
             ))}
           </div>
-        )}
+
+          {latestErrorText && latest === null ? (
+            <EmptyState title="最近更新加载失败" description={latestErrorText}
+              action={<button type="button" onClick={() => void refreshLatest()} className="h-9 rounded-pill bg-zinc-900 px-4 text-xs font-medium text-white">重新加载</button>} />
+          ) : latest === null ? (
+            <HomeLatestSkeleton viewMode={viewMode} />
+          ) : visibleCards.length === 0 ? (
+            <EmptyState title={latestCards.length === 0 ? "暂无更新" : `没有“${homeFilter}”分类的作品`}
+              description={latestCards.length === 0 ? "稍后刷新，或去搜索页发现更多作品。" : "当前最近更新中没有匹配内容，可以清除筛选查看全部。"}
+              action={latestCards.length === 0 ? undefined : <button type="button" onClick={() => setHomeFilter("全部")} className="h-9 rounded-pill border border-zinc-300 px-4 text-xs font-medium text-zinc-800">清除筛选</button>} />
+          ) : null}
+
+          {latestErrorText && latest !== null ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              最近更新刷新失败，正在显示上次内容：{latestErrorText}
+            </div>
+          ) : null}
+
+          {promoteError ? (
+            <div className="rounded-lg border border-zinc-200 p-3 text-sm text-red-600">推荐加载失败：{promoteError}</div>
+          ) : null}
+
+          {visible.map((id) => {
+            const shelf = shelves[id as keyof typeof shelves];
+            if (!shelf) return null;
+            if (id === "continue" && !continueItems.length) return null;
+            if (id === "picks" && !picks.length) return null;
+            if (id === "latest" && !visibleCards.length) return null;
+            return <div key={id}>{shelf}</div>;
+          })}
         </>
       )}
-
-      {latestErrorText && latest !== null ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          最近更新刷新失败，正在显示上次内容：{latestErrorText}
-        </div>
-      ) : null}
-
-      {!picks.length && <div className="flex flex-col gap-3">
-        <div className="text-[15px] font-semibold text-zinc-900">编辑推荐</div>
-        {promoteError ? (
-          <div className="rounded-lg border border-zinc-200 p-3 text-sm text-red-600">
-            推荐加载失败：{promoteError}
-          </div>
-        ) : promote === null ? (
-          <Loading />
-        ) : promote.length === 0 ? (
-          <EmptyState title="今日暂无推荐" compact />
-        ) : (
-          <div className="text-sm text-zinc-600">今日精选 · {promote.length} 个专题</div>
-        )}
-      </div>}
     </div>
   );
 }

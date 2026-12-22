@@ -139,6 +139,18 @@ export default function ForcedNotice(props: { onAccept: () => void }) {
               url="https://github.com/misaka10032w/Han1meViewer"
             />
             <RepoRow
+              name="Kyosee/VeneraX"
+              author="Kyosee"
+              role="首页栏目、阅读器与阅读设置参考（重新实现） · GPL-3.0"
+              url="https://github.com/Kyosee/VeneraX"
+            />
+            <RepoRow
+              name="open-ani/animeko"
+              author="OpenAni"
+              role="播放器界面与手势、主题与代理设置参考（重新实现） · AGPL-3.0"
+              url="https://github.com/open-ani/animeko"
+            />
+            <RepoRow
               name="JUKOMU/JMComic-Api-Java"
               author="JUKOMU"
               role="接口实现参考"
@@ -152,7 +164,7 @@ export default function ForcedNotice(props: { onAccept: () => void }) {
             />
           </div>
           <p className="mt-3 text-[11.5px] leading-4 text-zinc-500">
-            以上项目仅用于接口与交互研究；当前界面与实现为 jmA 独立开发。
+            以上项目仅用于接口与交互研究；界面与功能按 jmA 的技术栈重新实现，未复制其源码。
           </p>
         </details>
       </div>

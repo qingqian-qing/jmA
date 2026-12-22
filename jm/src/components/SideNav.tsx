@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { UserRound } from "lucide-react";
 
 const destinations = [
@@ -15,6 +15,10 @@ export default function SideNav(props: {
 }) {
   const bottom = props.variant === "bottom";
   const { user } = props;
+  const location = useLocation();
+  // Home already carries the search field in its top row; the separate search
+  // button only appears on the other tabs.
+  const onHome = location.pathname === "/home/home" || location.pathname === "/home";
   return (
     <div className={bottom ? "mobile-bottom-nav fixed z-30" : "space-y-3"}>
       <nav aria-label="主导航" className={bottom ? "jm-dock" : "rounded-3xl bg-surface p-2"}>
@@ -25,7 +29,7 @@ export default function SideNav(props: {
           </NavLink>
         ))}
       </nav>
-      {bottom && <NavLink className="jm-find" aria-label="搜索漫画" to="/home/search">
+      {bottom && !onHome && <NavLink className="jm-find" aria-label="搜索漫画" to="/home/search">
         <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="8"/><path d="m16.5 16.5 5 5"/></svg>
       </NavLink>}
       {!bottom && user && (

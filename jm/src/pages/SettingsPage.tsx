@@ -4,71 +4,21 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import type { Session } from "../auth/session";
 import { getPlayerPrefs, savePlayerPrefs, type PlayerPrefs } from "../settings/player";
 import { refreshCachedAlbums } from "../cache/cachedAlbums";
-import {
-  DEFAULT_WHEEL_MULTIPLIER,
-  DEFAULT_READ_IMG_SCALE,
-  DEFAULT_READ_MAX_CONCURRENCY,
-  getContinuousReading,
-  getReadImmersive,
-  getReadMaxConcurrency,
-  getReadVolumeKeys,
-  getReadWheelMultiplier,
-  getReadImageScale,
-  getReadAwake,
-  getPageStep,
-  setReadAwake,
-  setPageStep,
-  MAX_READ_MAX_CONCURRENCY,
-  MAX_WHEEL_MULTIPLIER,
-  MAX_READ_IMG_SCALE,
-  MIN_READ_MAX_CONCURRENCY,
-  MIN_WHEEL_MULTIPLIER,
-  MIN_READ_IMG_SCALE,
-  setReadImmersive,
-  setReadMaxConcurrency,
-  setReadVolumeKeys,
-  setReadWheelMultiplier,
-  setReadImageScale,
-  setContinuousReading,
-  subscribeSettings,
-} from "../settings/userSettings";
-import { hasAndroidShell, registerBackHandler } from "../platform/shell";
+import { registerBackHandler } from "../platform/shell";
 import ConfirmDialog from "../components/ConfirmDialog";
 import SettingsIndex, { categories, type SettingsCategory } from "../settings/SettingsIndex";
 import ProxySettings from "../settings/ProxySettings";
-import {
-  ACCENTS,
-  getAccent,
-  setAccent,
-  subscribeAccent,
-  type AccentKey,
-} from "../settings/accent";
-import {
-  getAppliedTheme,
-  getThemeMode,
-  setThemeMode,
-  subscribeTheme,
-  type ResolvedTheme,
-  type ThemeMode,
-} from "../settings/theme";
+import ThemeSettingsPage from "./ThemeSettingsPage";
+import ReaderSettingsPage from "./ReaderSettingsPage";
 import { useToast } from "../components/Toast";
 import {
   ArrowLeft,
   Check,
   HelpCircle,
   Loader2,
-  Moon,
   RefreshCw,
-  Smartphone,
-  Sun,
   Trash2,
 } from "lucide-react";
-
-const THEME_OPTIONS: { mode: ThemeMode; label: string; Icon: typeof Sun }[] = [
-  { mode: "light", label: "浅色", Icon: Sun },
-  { mode: "dark", label: "深色", Icon: Moon },
-  { mode: "system", label: "跟随系统", Icon: Smartphone },
-];
 
 type UpdateAssetInfo = {
   name: string;
@@ -146,21 +96,10 @@ function Toggle(props: { title: string; checked: boolean; onChange: (next: boole
 export default function SettingsPage(props: { session: Session; onLogout: () => void }) {
   const { showToast } = useToast();
   const [player, setPlayer] = useState(getPlayerPrefs);
-  const [awake, setAwake] = useState(getReadAwake);
-  const [step, setStep] = useState(getPageStep);
   const persist = (write: () => void) => {
     try { write(); } catch { showToast({ ok: false, text: "设置保存失败，请检查本地存储。" }); }
   };
   const changePlayer = (options: Partial<PlayerPrefs>) => persist(() => setPlayer(savePlayerPrefs(options)));
-  const [wheelMultiplier, setWheelMultiplier] = useState(() => getReadWheelMultiplier());
-  const [imageScale, setImageScale] = useState(() => getReadImageScale());
-  const [readConcurrency, setReadConcurrency] = useState(() => getReadMaxConcurrency());
-  const [continuousReading, setContinuousReadingState] = useState(() => getContinuousReading());
-  const [readImmersive, setReadImmersiveState] = useState(() => getReadImmersive());
-  const [readVolumeKeys, setReadVolumeKeysState] = useState(() => getReadVolumeKeys());
-  const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
-  const [activeTheme, setActiveTheme] = useState<ResolvedTheme>(() => getAppliedTheme());
-  const [accent, setAccentState] = useState<AccentKey>(() => getAccent());
   const [category, setCategory] = useState<SettingsCategory | null>(null);
   const [savedProxy, setSavedProxy] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<"logout" | "cleanup" | null>(null);
@@ -207,39 +146,6 @@ export default function SettingsPage(props: { session: Session; onLogout: () => 
     }
     return `${v.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
   };
-
-  useEffect(() => {
-    return subscribeSettings(() => {
-      setWheelMultiplier(getReadWheelMultiplier());
-      setImageScale(getReadImageScale());
-      setReadConcurrency(getReadMaxConcurrency());
-      setContinuousReadingState(getContinuousReading());
-      setReadImmersiveState(getReadImmersive());
-      setReadVolumeKeysState(getReadVolumeKeys());
-    });
-  }, []);
-
-  useEffect(() => {
-    return subscribeTheme(() => {
-      setThemeModeState(getThemeMode());
-      setActiveTheme(getAppliedTheme());
-    });
-  }, []);
-
-  const changeThemeMode = useCallback((mode: ThemeMode) => {
-    const resolved = setThemeMode(mode);
-    setThemeModeState(mode);
-    setActiveTheme(resolved);
-  }, []);
-
-  useEffect(() => {
-    return subscribeAccent(() => setAccentState(getAccent()));
-  }, []);
-
-  const changeAccent = useCallback((key: AccentKey) => {
-    setAccent(key);
-    setAccentState(key);
-  }, []);
 
   const refreshApiDomainList = useCallback(async () => {
     setApiDomainRefreshing(true);
@@ -605,84 +511,15 @@ export default function SettingsPage(props: { session: Session; onLogout: () => 
             window.scrollTo(0, 0);
           }}
           summaries={{
-            appearance: `${THEME_OPTIONS.find((item) => item.mode === themeMode)?.label} · ${ACCENTS.find((item) => item.key === accent)?.label}`,
-            reader: `${continuousReading ? "连续阅读" : "单章阅读"} · 图片 ${Math.round(imageScale * 100)}%`,
+            appearance: "主题 · 高对比度 · 动态主题 · 主题色",
+            reader: "阅读模式 · 页面布局 · 手势 · 显示",
             player: `${player.speed}× · ${fitLabels[player.resizeMode]} · ${player.autoPlay ? "自动播放" : "手动播放"}`,
             network: `${savedProxy === null ? "应用代理" : savedProxy ? "代理已启用" : "代理未启用"} · JM 域名测速`,
             storage: cacheStats ? `${formatBytes(cacheStats.totalBytes)} · ${cacheStats.totalComics} 部漫画` : "阅读缓存 · 阅读进度导入与导出",
             about: updateInfo?.hasUpdate ? `发现新版本 ${updateInfo.latestTag ?? ""}` : appVersion || "版本信息",
           }} />
       )}
-      {category === "appearance" && (
-        <div className="rounded-[18px] bg-surface p-4">
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <div className="text-sm font-medium text-zinc-900">外观</div>
-            <div className="text-xs text-zinc-500">
-              当前：{activeTheme === "dark" ? "深色" : "浅色"}
-            </div>
-          </div>
-
-          <div className="flex gap-1 rounded-2xl bg-zinc-100 p-1">
-            {THEME_OPTIONS.map(({ mode, label, Icon }) => {
-              const active = themeMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={active}
-                  className={[
-                    "flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-xs font-medium transition-colors",
-                    active ? "bg-accent text-accent-fg" : "text-zinc-600 hover:text-zinc-900",
-                  ].join(" ")}
-                  onClick={() => changeThemeMode(mode)}
-                >
-                  <Icon className="h-4 w-4" />
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-2 text-xs text-zinc-500">
-            {themeMode === "system"
-              ? "跟随系统：系统切换深色/浅色时应用会同步变化。"
-              : "已固定主题，不再跟随系统设置。"}
-          </div>
-
-          <div className="mt-4 border-t border-zinc-100 pt-3">
-            <div className="mb-2 flex items-baseline justify-between gap-3">
-              <div className="text-xs text-zinc-500">主题色</div>
-              <div className="text-xs text-zinc-400">
-                {ACCENTS.find((a) => a.key === accent)?.label ?? ""}
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              {ACCENTS.map((option) => {
-                const selected = option.key === accent;
-                return (
-                  <button
-                    key={option.key}
-                    type="button"
-                    aria-label={`主题色 ${option.label}`}
-                    aria-pressed={selected}
-                    title={option.label}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 transition-transform active:scale-95"
-                    style={{
-                      background: option.swatch,
-                      boxShadow: selected
-                        ? `0 0 0 2px rgb(var(--jm-surface)), 0 0 0 4px ${option.swatch}`
-                        : undefined,
-                    }}
-                    onClick={() => changeAccent(option.key)}
-                  >
-                    {selected ? <Check className="h-4 w-4 text-white" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      {category === "appearance" && <ThemeSettingsPage showHeader={false} onBack={back} />}
       {category === "player" && (
         <>
           <section className="space-y-2 rounded-[24px] bg-surface p-4">
@@ -721,202 +558,7 @@ export default function SettingsPage(props: { session: Session; onLogout: () => 
           </section>
         </>
       )}
-      {category === "reader" && (
-        <>
-          {/* Android only — both switches drive the native shell, so they are not
-              shown where that shell does not exist. */}
-          {hasAndroidShell() ? (
-            <div className="rounded-[18px] bg-surface p-4">
-              <div className="mb-3 text-sm font-medium text-zinc-900">阅读体验（Android）</div>
-              <Toggle title="阅读时屏幕常亮" checked={awake} onChange={(enabled) => persist(() => {
-                setReadAwake(enabled);
-                setAwake(enabled);
-              })} />
-
-              <div className="space-y-3">
-                <label className="flex cursor-pointer items-center justify-between gap-3 py-2">
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-zinc-900">沉浸式阅读</span>
-                    <span className="block text-xs text-zinc-500">
-                      阅读时隐藏状态栏与导航栏；从屏幕边缘上滑可临时唤出
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={readImmersive}
-                    onChange={(event) => {
-                      const enabled = event.currentTarget.checked;
-                      setReadImmersiveState(enabled);
-                      setReadImmersive(enabled);
-                    }}
-                    className="h-6 w-11 flex-none cursor-pointer appearance-none rounded-full bg-zinc-300 p-0.5 transition-colors before:block before:h-5 before:w-5 before:rounded-full before:bg-surface before:shadow before:transition-transform checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-fg"
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 py-2">
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-zinc-900">音量键翻页</span>
-                    <span className="block text-xs text-zinc-500">
-                      阅读时用音量键上一页 / 下一页（默认关闭）
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={readVolumeKeys}
-                    onChange={(event) => {
-                      const enabled = event.currentTarget.checked;
-                      setReadVolumeKeysState(enabled);
-                      setReadVolumeKeys(enabled);
-                    }}
-                    className="h-6 w-11 flex-none cursor-pointer appearance-none rounded-full bg-zinc-300 p-0.5 transition-colors before:block before:h-5 before:w-5 before:rounded-full before:bg-surface before:shadow before:transition-transform checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-fg"
-                  />
-                </label>
-                {readVolumeKeys && <label className="block text-sm">单次翻页距离 · 屏幕高度的 {step}%
-                  <input type="range" aria-label="翻页距离" min={50} max={100} step={1} value={step} className="mt-2 h-8 w-full accent-accent"
-                    onChange={(event) => persist(() => {
-                      const next = Number(event.currentTarget.value);
-                      setPageStep(next);
-                      setStep(next);
-                    })} />
-                </label>}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="rounded-[18px] bg-surface p-4">
-            <div className="mb-3 text-sm font-medium text-zinc-900">阅读滚动</div>
-
-            <div className="space-y-3">
-              <label className="flex cursor-pointer items-center justify-between gap-3 py-2">
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-zinc-900">连续阅读</span>
-                  <span className="block text-xs text-zinc-500">预加载相邻章节，可跨章节来回滚动</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={continuousReading}
-                  onChange={(event) => {
-                    const enabled = event.currentTarget.checked;
-                    setContinuousReadingState(enabled);
-                    setContinuousReading(enabled);
-                  }}
-                  className="h-6 w-11 flex-none cursor-pointer appearance-none rounded-full bg-zinc-300 p-0.5 transition-colors before:block before:h-5 before:w-5 before:rounded-full before:bg-surface before:shadow before:transition-transform checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-fg"
-                />
-              </label>
-
-              <div className="hidden space-y-3 md:block">
-                <div className="text-sm text-zinc-700">
-                  鼠标滚轮滚动倍率：<span className="font-medium text-zinc-900">{wheelMultiplier.toFixed(1)}x</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="鼠标滚轮滚动倍率"
-                  min={MIN_WHEEL_MULTIPLIER}
-                  max={MAX_WHEEL_MULTIPLIER}
-                  step={0.1}
-                  value={wheelMultiplier}
-                  onChange={(e) => {
-                    const v = Number(e.currentTarget.value);
-                    setWheelMultiplier(v);
-                    setReadWheelMultiplier(v);
-                  }}
-                  className="h-6 w-full accent-accent"
-                />
-                <div className="flex items-center justify-between text-xs text-zinc-500">
-                  <div>{MIN_WHEEL_MULTIPLIER.toFixed(1)}x</div>
-                  <div>{MAX_WHEEL_MULTIPLIER.toFixed(1)}x</div>
-                </div>
-                <div className="text-xs text-zinc-500">
-                  仅对“鼠标滚轮”增幅，触控板/平滑滚动不受影响。
-                </div>
-                <button
-                  type="button"
-                  className="h-10 rounded-pill bg-accent/10 text-accent px-3.5 text-[13px] hover:bg-zinc-50"
-                  onClick={() => {
-                    setWheelMultiplier(DEFAULT_WHEEL_MULTIPLIER);
-                    setReadWheelMultiplier(DEFAULT_WHEEL_MULTIPLIER);
-                  }}
-                >
-                  恢复默认（{DEFAULT_WHEEL_MULTIPLIER.toFixed(1)}x）
-                </button>
-              </div>
-              <div className="pt-3 text-sm text-zinc-700">
-                阅读图片大小：<span className="font-medium text-zinc-900">{Math.round(imageScale * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                aria-label="阅读图片大小"
-                min={Math.round(MIN_READ_IMG_SCALE * 100)}
-                max={Math.round(MAX_READ_IMG_SCALE * 100)}
-                step={5}
-                value={Math.round(imageScale * 100)}
-                onChange={(e) => {
-                  const v = Number(e.currentTarget.value) / 100;
-                  setImageScale(v);
-                  setReadImageScale(v);
-                }}
-                className="h-6 w-full accent-accent"
-              />
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <div>{Math.round(MIN_READ_IMG_SCALE * 100)}%</div>
-                <div>{Math.round(MAX_READ_IMG_SCALE * 100)}%</div>
-              </div>
-              <button
-                type="button"
-                className="h-10 rounded-pill bg-accent/10 text-accent px-3.5 text-[13px] hover:bg-zinc-50"
-                onClick={() => {
-                  setImageScale(DEFAULT_READ_IMG_SCALE);
-                  setReadImageScale(DEFAULT_READ_IMG_SCALE);
-                }}
-              >
-                恢复默认（{Math.round(DEFAULT_READ_IMG_SCALE * 100)}%）
-              </button>
-
-            </div>
-          </div>
-
-          <div className="rounded-[18px] bg-surface p-4">
-            <div className="mb-3 text-sm font-medium text-zinc-900">阅读性能</div>
-            <div className="space-y-3">
-              <div className="text-sm text-zinc-700">
-                图片处理并发数：<span className="font-medium text-zinc-900">{readConcurrency}</span>
-              </div>
-              <input
-                type="range"
-                aria-label="图片处理并发数"
-                min={MIN_READ_MAX_CONCURRENCY}
-                max={MAX_READ_MAX_CONCURRENCY}
-                step={1}
-                value={readConcurrency}
-                onChange={(e) => {
-                  const v = Number(e.currentTarget.value);
-                  setReadConcurrency(v);
-                  setReadMaxConcurrency(v);
-                }}
-                className="h-6 w-full accent-accent"
-              />
-              <div className="flex items-center justify-between text-xs text-zinc-500">
-                <div>{MIN_READ_MAX_CONCURRENCY}</div>
-                <div>{MAX_READ_MAX_CONCURRENCY}</div>
-              </div>
-              <div className="text-xs text-zinc-500">
-                先加载屏幕内的图片，再逐步增加到这个上限。若阅读时卡顿，可调低并发数。
-              </div>
-              <button
-                type="button"
-                className="h-10 rounded-pill bg-accent/10 text-accent px-3.5 text-[13px] hover:bg-zinc-50"
-                onClick={() => {
-                  setReadConcurrency(DEFAULT_READ_MAX_CONCURRENCY);
-                  setReadMaxConcurrency(DEFAULT_READ_MAX_CONCURRENCY);
-                }}
-              >
-                恢复默认（{DEFAULT_READ_MAX_CONCURRENCY}）
-              </button>
-            </div>
-          </div>
-
-        </>
-      )}
+      {category === "reader" && <ReaderSettingsPage />}
       {/* Keep the draft and pending test alive when navigating between categories. */}
       <div hidden={category !== "network"} className="space-y-4 pb-[var(--jm-keyboard-height)]">
         <ProxySettings onSaved={setSavedProxy} />

@@ -15,7 +15,7 @@ export type AccentKey = "default" | "blue" | "purple" | "cyan" | "green" | "ambe
 const KEY_ACCENT = "jm_accent";
 const ACCENT_EVENT = "jm:accent";
 
-export const DEFAULT_ACCENT: AccentKey = "amber";
+export const DEFAULT_ACCENT: AccentKey = "purple";
 
 /** `swatch` is only used to paint the picker dots. */
 export const ACCENTS: { key: AccentKey; label: string; swatch: string }[] = [

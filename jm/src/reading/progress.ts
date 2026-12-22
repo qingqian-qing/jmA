@@ -24,8 +24,12 @@ function loadAll(): Record<string, ReadProgress> {
   return parsed as Record<string, ReadProgress>;
 }
 
+export const READ_PROGRESS_EVENT = "jm:read-progress";
+
 function saveAll(all: Record<string, ReadProgress>): boolean {
-  return writeJsonStorage(KEY, all);
+  const saved = writeJsonStorage(KEY, all);
+  if (saved) window.dispatchEvent(new Event(READ_PROGRESS_EVENT));
+  return saved;
 }
 
 export function getReadProgress(source: ReadProgress["source"], aid: string): ReadProgress | null {

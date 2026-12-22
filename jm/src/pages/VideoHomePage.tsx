@@ -1,9 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ChevronRight, Flame, Heart, MessageCircle, Play, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronRight, Flame, Heart, History, MessageCircle, Play, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 
 import EmptyState from "../components/EmptyState";
+import { HomeSection, HomeShelf, HomeWideTile } from "../components/HomeSection";
+import HomeLayoutEditor from "../components/HomeLayoutEditor";
+import { useHomeLayout } from "../settings/homeLayout";
+import { libraryEvent, savedVideos } from "../library";
 import Loading from "../components/Loading";
 import { homeSearchClass, homeTabClass } from "../components/SourceSwitch";
 import AcfanImage from "../acfan/AcfanImage";
@@ -94,30 +98,29 @@ const VideoCard = memo(function VideoCard(props: { video: AcfanVideo; onOpen: (v
 const VideoShelf = memo(function VideoShelf({ section, onOpen }: { section: AcfanSection; onOpen: (item: AcfanVideo) => void }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <section style={{ contentVisibility: "auto", containIntrinsicSize: "auto 440px" }}>
-      <div className="mb-2 flex items-center gap-2">
-        <h2 className="truncate text-lg font-semibold text-zinc-900">{section.title}</h2>
-        {section.subtitle && (
-          <span className="truncate text-[11px] text-zinc-500">{section.subtitle}</span>
-        )}
-        {section.items.length > 4 && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-            className="ml-auto inline-flex h-10 flex-none items-center gap-0.5 pl-2 text-[13px] font-medium text-zinc-600"
-          >
-            {expanded ? "收起" : "更多"}
-            <ChevronRight size={15} className={expanded ? "-rotate-90" : ""} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-      <div className="jm-video-list grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        {(expanded ? section.items : section.items.slice(0, 4)).map((video) => (
-          <VideoCard key={video.id} video={video} onOpen={onOpen} />
-        ))}
-      </div>
-    </section>
+    <HomeSection icon={<Play size={20} aria-hidden />} title={section.title} count={section.items.length}
+      action={section.items.length > 4 ? (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="inline-flex h-9 items-center gap-0.5 pl-2 text-[13px] font-medium text-zinc-600">
+          {expanded ? "收起" : "更多"}
+          <ChevronRight size={15} className={expanded ? "-rotate-90" : ""} aria-hidden="true" />
+        </button>
+      ) : undefined}>
+      {expanded ? (
+        <div className="grid grid-cols-2 gap-3 px-4 pb-4 pt-1 sm:grid-cols-3">
+          {section.items.map((video) => <VideoCard key={video.id} video={video} onOpen={onOpen} />)}
+        </div>
+      ) : (
+        <HomeShelf label={section.title}>
+          {section.items.map((video) => (
+            <HomeWideTile key={video.id} title={video.title}
+              meta={[video.tags.slice(0, 2).join(" · "), compactNumber(video.watchCount)].filter(Boolean).join(" · ")}
+              onClick={() => onOpen(video)}
+              cover={<AcfanImage src={video.banner || video.cover} alt="" className="size-full object-cover" />} />
+          ))}
+        </HomeShelf>
+      )}
+    </HomeSection>
   );
 });
 
@@ -380,101 +383,141 @@ export default function VideoHomePage() {
   const searching = Boolean(searchQuery.trim());
   const featured = useMemo(() => [...new Map(sections.flatMap((section) => section.items.slice(0, 1)).map((video) => [video.id, video])).values()].slice(0, 5), [sections]);
 
-  return (
-    <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <div className={`${homeSearchClass} !gap-0`} role="search">
-            <input
-              value={queryInput}
-              onChange={(event) => setQueryInput(event.target.value)}
-              enterKeyHint="search"
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) submitSearch();
-              }}
-              aria-label="A站站内搜索"
-              placeholder="搜索 A站视频"
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-500"
-            />
-            {queryInput ? (
-              <button
-                type="button"
-                onClick={clearSearch}
-                aria-label="清空"
-                className="grid h-10 w-8 flex-none place-items-center rounded-pill text-zinc-500 hover:bg-zinc-50"
-              >
-                <X size={16} />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={submitSearch}
-              aria-label="搜索 A站"
-              className="order-first -ml-3 grid size-11 flex-none place-items-center rounded-full text-zinc-600 hover:text-zinc-900"
-            >
-              <Search size={18} />
-            </button>
-          </div>
-        </div>
+  const [historyTick, setHistoryTick] = useState(0);
+  useEffect(() => {
+    const handler = () => setHistoryTick((value) => value + 1);
+    window.addEventListener(libraryEvent, handler);
+    return () => window.removeEventListener(libraryEvent, handler);
+  }, []);
+  const history = useMemo(() => savedVideos("history").slice(0, 12), [historyTick]);
+  const sectionIds = useMemo(
+    () => ["continue", "featured", ...sections.map((section) => `section:${section.id}`)],
+    [sections],
+  );
+  const { layout, visible, update, reset } = useHomeLayout("acfan", sectionIds);
+  const [editing, setEditing] = useState(false);
+  const titles = useMemo(
+    () => ({
+      continue: "继续观看",
+      featured: "频道推荐",
+      ...Object.fromEntries(sections.map((section) => [`section:${section.id}`, section.title])),
+    }),
+    [sections],
+  );
 
-        {hotWords.length > 0 && !searching ? (
-          <div className="flex items-center gap-2 overflow-x-auto !overscroll-y-auto">
-            <span className="inline-flex flex-none items-center gap-1 text-xs font-semibold text-accent"><Flame size={14} />热搜</span>
-            {hotWords.map((word) => (
-              <button
-                key={word}
-                type="button"
-                onClick={() => {
-                  setQueryInput(word);
-                  setSearchQuery(word);
-                }}
-                className="h-8 flex-none rounded-full bg-surface px-3 text-xs text-zinc-700 hover:bg-zinc-200"
-              >
-                {word}
+  const openSaved = (id: string) =>
+    navigate(`/video/${encodeURIComponent(id)}`, {
+      state: { background: { pathname: location.pathname, search: location.search, hash: location.hash } },
+    });
+
+  const shelf = (id: string) => {
+    if (id === "continue") {
+      if (!history.length) return null;
+      return (
+        <HomeSection key={id} icon={<History size={20} aria-hidden />} title="继续观看" count={history.length}
+          onOpen={() => navigate("/home/library?tab=history&source=acfan")}>
+          <HomeShelf label="继续观看">
+            {history.map((item) => (
+              <HomeWideTile key={`${item.kind ?? "video"}:${item.id}`} title={item.title} onClick={() => openSaved(item.id)}
+                cover={<AcfanImage src={item.cover ?? ""} alt="" className="size-full object-cover" />} />
+            ))}
+          </HomeShelf>
+        </HomeSection>
+      );
+    }
+    if (id === "featured") {
+      if (!featured.length) return null;
+      return (
+        <HomeSection key={id} icon={<Flame size={20} aria-hidden />} title="频道推荐" count={featured.length}>
+          <div className="flex gap-3 overflow-x-auto px-4 pb-4 pt-1 [scrollbar-width:none]" aria-label="频道推荐">
+            {featured.map((video, index) => (
+              <button type="button" key={`${index}-${video.id}`} onClick={() => openVideo(video)}
+                className="relative aspect-video w-[86%] max-w-[420px] flex-none overflow-hidden rounded-[10px] bg-zinc-200 text-left sm:w-[70%]">
+                <AcfanImage src={video.banner || video.cover} alt="" thumb={false} className="size-full object-cover" />
+                <div className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-gradient-to-t from-black/90 to-transparent px-4 pb-4 pt-12 text-white">
+                  <span className="grid h-9 w-9 flex-none place-items-center rounded-full border border-white/40 bg-black/30"><Play size={17} fill="currentColor" /></span>
+                  <span className="line-clamp-2 min-w-0 flex-1 break-words text-[15px] font-semibold leading-5">{video.title}</span>
+                  <span className="text-xs tabular-nums text-white/90">{index + 1} / {featured.length}</span>
+                </div>
               </button>
             ))}
           </div>
-        ) : null}
+        </HomeSection>
+      );
+    }
+    const section = sections.find((item) => `section:${item.id}` === id);
+    return section ? <VideoShelf key={id} section={section} onOpen={openVideo} /> : null;
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <div className={`${homeSearchClass} !gap-0`} role="search">
+          <input
+            value={queryInput}
+            onChange={(event) => setQueryInput(event.target.value)}
+            enterKeyHint="search"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) submitSearch();
+            }}
+            aria-label="A站站内搜索"
+            placeholder="搜索 A站视频"
+            className="h-10 min-w-0 flex-1 bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-500"
+          />
+          {queryInput ? (
+            <button type="button" onClick={clearSearch} aria-label="清空"
+              className="grid h-10 w-8 flex-none place-items-center rounded-pill text-zinc-500 hover:bg-zinc-50">
+              <X size={16} />
+            </button>
+          ) : null}
+          <button type="button" onClick={submitSearch} aria-label="搜索 A站"
+            className="order-first -ml-3 grid size-11 flex-none place-items-center rounded-full text-zinc-600 hover:text-zinc-900">
+            <Search size={18} />
+          </button>
+        </div>
+        <button type="button" aria-label="编辑主页" title="编辑主页" aria-pressed={editing}
+          onClick={() => setEditing((value) => !value)} className="jm-circle">
+          {editing ? <Check size={18} aria-hidden /> : <SlidersHorizontal size={18} aria-hidden />}
+        </button>
+      </div>
+
+      {hotWords.length > 0 && !searching ? (
+        <div className="flex items-center gap-2 overflow-x-auto !overscroll-y-auto">
+          <span className="inline-flex flex-none items-center gap-1 text-xs font-semibold text-accent"><Flame size={14} />热搜</span>
+          {hotWords.map((word) => (
+            <button key={word} type="button"
+              onClick={() => { setQueryInput(word); setSearchQuery(word); }}
+              className="h-8 flex-none rounded-full bg-surface px-3 text-xs text-zinc-700 hover:bg-zinc-200">
+              {word}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {searching ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="min-w-0 truncate text-sm font-medium text-zinc-800">“{searchQuery}” 的搜索结果</div>
-            <button
-              type="button"
-              onClick={clearSearch}
-              className="h-9 flex-none pl-3 text-xs text-accent"
-            >
-              返回频道
-            </button>
+            <button type="button" onClick={clearSearch} className="h-9 flex-none pl-3 text-xs text-accent">返回频道</button>
           </div>
           {searchError ? (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-700">
               {searchError}{" "}
-              <button type="button" className="underline" onClick={() => searchItems.length ? void loadMoreSearch() : setSearchRetry((key) => key + 1)}>
-                重试
-              </button>
+              <button type="button" className="underline" onClick={() => searchItems.length ? void loadMoreSearch() : setSearchRetry((key) => key + 1)}>重试</button>
             </div>
           ) : null}
           {searchLoading ? (
             <Loading className="min-h-[30vh]" label="正在搜索" />
           ) : searchItems.length === 0 ? (
-            searchError ? null : (
-              <EmptyState title="没有找到结果" description="换个关键词试试。" />
-            )
+            searchError ? null : <EmptyState title="没有找到结果" description="换个关键词试试。" />
           ) : (
             <>
               <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
-                {searchItems.map((video) => (
-                  <VideoCard key={`${video.id}-${video.title}`} video={video} onOpen={openVideo} />
-                ))}
+                {searchItems.map((video) => <VideoCard key={`${video.id}-${video.title}`} video={video} onOpen={openVideo} />)}
               </div>
               {searchHasMore ? (
-                <button
-                  type="button"
-                  disabled={searchLoadingMore}
-                  onClick={() => void loadMoreSearch()}
-                  className="h-10 w-full rounded-pill border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-                >
+                <button type="button" disabled={searchLoadingMore} onClick={() => void loadMoreSearch()}
+                  className="h-10 w-full rounded-pill border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
                   {searchLoadingMore ? "加载中…" : "加载更多"}
                 </button>
               ) : null}
@@ -485,135 +528,75 @@ export default function VideoHomePage() {
         <>
           <div className="flex items-center gap-1 overflow-x-auto !overscroll-y-auto" role="group" aria-label="视频频道">
             {CHANNELS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setChannel(item.id)}
-                aria-pressed={channel === item.id}
-                className={homeTabClass}
-              >
+              <button key={item.id} type="button" onClick={() => setChannel(item.id)} aria-pressed={channel === item.id} className={homeTabClass}>
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={refreshChannel}
-              className="ml-auto grid size-10 flex-none place-items-center rounded-full text-xs text-zinc-600 hover:text-zinc-900"
-              disabled={loading}
-              title="刷新"
-            >
+            <button type="button" onClick={refreshChannel} className="ml-auto grid size-10 flex-none place-items-center rounded-full text-xs text-zinc-600 hover:text-zinc-900"
+              disabled={loading} title="刷新">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             </button>
           </div>
 
-          {error ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-700">
-              <span className="min-w-0 break-words">{error}</span>
-              <button
-                type="button"
-                className="flex-none underline"
-                onClick={() => {
-                  if (catalog.length) void loadMoreCatalog();
-                  else if (categoryId) void selectCategory(categoryId);
-                  else refreshChannel();
-                }}
-              >
-                重试
-              </button>
-            </div>
-          ) : null}
-
-          {loading ? (
-            <Loading className="min-h-[30vh]" label="正在加载视频" />
-          ) : error && !sections.length && !categories.length ? null : channel === "featured" ||
-            channel === "restricted" ? (
-            sections.length === 0 ? (
-              <EmptyState title="暂无内容" description="稍后刷新再试试。" />
-            ) : (
-              <div className="space-y-5">
-                {featured.length > 0 && (
-                  <div
-                    className="flex gap-3 overflow-x-auto !overscroll-y-auto"
-                    aria-label="频道推荐"
-                  >
-                    {featured.map((video, index) => (
-                      <button
-                        type="button"
-                        key={`${index}-${video.id}`}
-                        onClick={() => openVideo(video)}
-                        className={`relative aspect-video max-h-80 flex-none overflow-hidden rounded-[18px] bg-zinc-200 text-left ${featured.length > 1 ? "w-[92%] sm:w-[74%]" : "w-full"}`}
-                      >
-                        <AcfanImage
-                          src={video.banner || video.cover}
-                          alt=""
-                          thumb={false}
-                          className="h-full w-full object-cover"
-                        />
-                        <div className="absolute inset-x-0 bottom-0 flex items-center gap-3 bg-gradient-to-t from-black/90 to-transparent px-4 pb-4 pt-12 text-white">
-                          <span className="grid h-9 w-9 flex-none place-items-center rounded-full border border-white/40 bg-black/30"><Play size={17} fill="currentColor" /></span>
-                          <span className="line-clamp-2 min-w-0 flex-1 break-words text-[15px] font-semibold leading-5">{video.title}</span>
-                          <span className="text-xs tabular-nums text-white/90">{index + 1} / {featured.length}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {sections.map((section) => (
-                  <VideoShelf key={section.id} section={section} onOpen={openVideo} />
-                ))}
-              </div>
-            )
+          {editing ? (
+            <HomeLayoutEditor layout={layout} titles={titles} onChange={update} onReset={reset} onDone={() => setEditing(false)} />
           ) : (
-            <div className="space-y-3">
-              {categories.length > 0 ? (
-                <div className="flex gap-1.5 overflow-x-auto !overscroll-y-auto pb-0.5">
-                  {categories.map((category) => (
-                    <button
-                      key={category.id}
-                      type="button"
-                      aria-pressed={categoryId === category.id}
-                      onClick={() => void selectCategory(category.id)}
-                      className={[
-                        "h-9 flex-none rounded-pill px-3 text-xs transition-colors",
-                        categoryId === category.id
-                          ? "bg-accent/10 font-medium text-accent"
-                          : "text-zinc-600 hover:text-zinc-900",
-                      ].join(" ")}
-                    >
-                      {category.title}
-                    </button>
-                  ))}
+            <>
+              {error ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-700">
+                  <span className="min-w-0 break-words">{error}</span>
+                  <button type="button" className="flex-none underline"
+                    onClick={() => { if (catalog.length) void loadMoreCatalog(); else if (categoryId) void selectCategory(categoryId); else refreshChannel(); }}>
+                    重试
+                  </button>
                 </div>
               ) : null}
-              {loadingCategory ? (
-                <Loading className="min-h-[30vh]" label="正在切换分类" />
-              ) : !catalog.length && error ? null : catalog.length === 0 ? (
-                <EmptyState title="暂无内容" description="这个分类下暂时没有视频。" />
+
+              {loading ? (
+                <Loading className="min-h-[30vh]" label="正在加载视频" />
+              ) : error && !sections.length && !categories.length ? null : channel === "featured" || channel === "restricted" ? (
+                sections.length === 0 ? (
+                  <EmptyState title="暂无内容" description="稍后刷新再试试。" />
+                ) : (
+                  <div className="space-y-3">{visible.map(shelf)}</div>
+                )
               ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
-                    {catalog.map((video) => (
-                      <VideoCard key={`${video.id}-${video.title}`} video={video} onOpen={openVideo} />
-                    ))}
-                  </div>
-                  {catalogHasMore ? (
-                    <button
-                      type="button"
-                      disabled={loadingMore}
-                      onClick={() => void loadMoreCatalog()}
-                      className="h-10 w-full rounded-pill border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-                    >
-                      {loadingMore ? "加载中…" : "加载更多"}
-                    </button>
+                <div className="space-y-3">
+                  {categories.length > 0 ? (
+                    <div className="flex gap-1.5 overflow-x-auto !overscroll-y-auto pb-0.5">
+                      {categories.map((category) => (
+                        <button key={category.id} type="button" aria-pressed={categoryId === category.id}
+                          onClick={() => void selectCategory(category.id)}
+                          className={["h-9 flex-none rounded-pill px-3 text-xs transition-colors",
+                            categoryId === category.id ? "bg-accent/10 font-medium text-accent" : "text-zinc-600 hover:text-zinc-900"].join(" ")}>
+                          {category.title}
+                        </button>
+                      ))}
+                    </div>
                   ) : null}
-                </>
+                  {loadingCategory ? (
+                    <Loading className="min-h-[30vh]" label="正在切换分类" />
+                  ) : !catalog.length && error ? null : catalog.length === 0 ? (
+                    <EmptyState title="暂无内容" description="这个分类下暂时没有视频。" />
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
+                        {catalog.map((video) => <VideoCard key={`${video.id}-${video.title}`} video={video} onOpen={openVideo} />)}
+                      </div>
+                      {catalogHasMore ? (
+                        <button type="button" disabled={loadingMore} onClick={() => void loadMoreCatalog()}
+                          className="h-10 w-full rounded-pill border border-zinc-300 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50">
+                          {loadingMore ? "加载中…" : "加载更多"}
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
         </>
       )}
-
-
     </div>
   );
 }

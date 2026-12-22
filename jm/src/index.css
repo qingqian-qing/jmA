@@ -684,8 +684,8 @@ html[data-shell="android"] select {
 
 
 /* Paper surfaces and a separate search action. */
-:root { --jm-zinc-100:250 249 247; --jm-zinc-50:243 241 238; --jm-zinc-900:36 29 23; --jm-zinc-600:108 97 87; }
-:root.dark { --jm-zinc-100:25 23 20; --jm-surface:40 37 33; --jm-zinc-50:49 45 40; --jm-zinc-900:248 241 232; --jm-zinc-600:194 183 170; }
+:root { --jm-zinc-100:254 247 255; --jm-zinc-50:244 239 247; --jm-zinc-900:36 29 23; --jm-zinc-600:108 97 87; }
+:root.dark { --jm-zinc-100:20 18 24; --jm-surface:33 31 38; --jm-zinc-50:43 41 48; --jm-zinc-900:248 241 232; --jm-zinc-600:194 183 170; }
 .jm-status-scrim { backdrop-filter:none; -webkit-backdrop-filter:none; background:rgb(var(--jm-zinc-100)); }
 .jm-heading, .jm-screen main > header > h1 { font-size:clamp(30px,9vw,38px); font-weight:750; line-height:1.3; letter-spacing:-.04em; }
 .jm-row { display:flex; align-items:center; gap:14px; text-align:left; width:100%; content-visibility:auto; contain-intrinsic-size:auto 100px; }
@@ -711,3 +711,19 @@ html[data-shell="android"] select {
  @keyframes jm-pop { 50% { transform:scale(1.12) translateY(-1px); } }
  @keyframes jm-enter { from { opacity:.35; transform:translateY(5px); } }
 }
+
+/* Home shelves */
+.jm-card { border-radius:10px; background:rgb(var(--jm-surface)); border:1px solid rgb(var(--jm-hairline)/.9); }
+.jm-badge { display:inline-grid; place-items:center; min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:rgb(var(--jm-accent)/.14); color:rgb(var(--jm-accent)); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; }
+.jm-circle { display:grid; place-items:center; width:44px; height:44px; flex:none; border-radius:50%; background:rgb(var(--jm-surface)); border:1px solid rgb(var(--jm-hairline)); color:rgb(var(--jm-zinc-600)); }
+.jm-circle:active { transform:scale(.94); }
+.jm-tile { transition:transform .14s ease-out; }
+.jm-tile:active { transform:scale(.97); }
+
+/* 主题与色彩 */
+:root[data-black="1"].dark { --jm-zinc-100:0 0 0; --jm-surface:12 12 12; --jm-zinc-50:22 22 22; --jm-hairline:44 44 44; --jm-zinc-200:44 44 44; --jm-zinc-300:62 62 62; }
+:root[data-glass="1"] .jm-dock, :root[data-glass="1"] .jm-find { background:rgb(var(--jm-surface)/.78); -webkit-backdrop-filter:blur(18px) saturate(160%); backdrop-filter:blur(18px) saturate(160%); }
+:root[data-glass="0"] .glass { -webkit-backdrop-filter:none; backdrop-filter:none; background:rgb(var(--jm-surface)); }
+.jm-detail-gradient { background-image:linear-gradient(125deg, rgb(var(--jm-seed,var(--jm-accent))/.34), rgb(var(--jm-accent)/.12) 45%, rgb(var(--jm-seed,var(--jm-accent))/.3)); background-size:200% 200%; }
+@media (prefers-reduced-motion:no-preference) { .jm-detail-gradient { animation:jm-gradient 14s ease-in-out infinite; } }
+@keyframes jm-gradient { 50% { background-position:100% 50%; } }

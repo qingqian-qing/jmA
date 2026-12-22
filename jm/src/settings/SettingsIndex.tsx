@@ -7,7 +7,7 @@ import { acfanLogout, acfanMe } from "../acfan/client";
 import { registerBackHandler } from "../platform/shell";
 
 export const categories = {
-  appearance: { title: "外观与主题", Icon: Palette, keywords: "深色 浅色 主题色 夜间 系统" },
+  appearance: { title: "主题与色彩", Icon: Palette, keywords: "深色 浅色 自动 主题色 高对比度 纯黑 动态主题 渐变 毛玻璃 夜间 系统" },
   reader: { title: "漫画阅读", Icon: BookOpen, keywords: "音量键 翻页 连续阅读 图片大小 滚轮 并发 性能 沉浸式 屏幕常亮 翻页距离" },
   player: { title: "视频播放", Icon: Play, keywords: "A站 画面比例 进度 续播 倍速 长按 手势 自动播放 双击 快进" },
   network: { title: "网络与代理", Icon: Globe2, keywords: "域名 测速 API A站 测试 线路 SOCKS5 HTTP" },

@@ -100,6 +100,10 @@ macro_rules! logd {
 struct AppConfig {
     #[serde(default)]
     socks_proxy: Option<String>,
+    /// 「关闭」模式: every client is built with `no_proxy()` so no system or
+    /// environment proxy is picked up. `false` keeps reqwest's default rules.
+    #[serde(default)]
+    proxy_disabled: bool,
     #[serde(default)]
     api_base_list: Vec<String>,
     #[serde(default)]
@@ -112,6 +116,7 @@ struct AppConfig {
 #[serde(rename_all = "camelCase")]
 struct PublicAppConfig {
     socks_proxy: Option<String>,
+    proxy_disabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -773,6 +778,23 @@ fn current_socks_proxy() -> Option<String> {
         .and_then(|c| c.socks_proxy.clone())
 }
 
+fn proxy_disabled() -> bool {
+    config_state().lock().ok().map(|c| c.proxy_disabled).unwrap_or(false)
+}
+
+/// Applies the stored proxy setting: off, custom address, or system default.
+fn with_proxy(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, String> {
+    if proxy_disabled() {
+        return Ok(builder.no_proxy());
+    }
+    match current_socks_proxy() {
+        Some(p) if !p.trim().is_empty() => {
+            Ok(builder.proxy(reqwest::Proxy::all(&p).map_err(|e| format!("invalid proxy url: {e}"))?))
+        }
+        _ => Ok(builder),
+    }
+}
+
 #[allow(dead_code)]
 fn stored_session_cookies() -> HashMap<String, String> {
     config_state()
@@ -782,7 +804,7 @@ fn stored_session_cookies() -> HashMap<String, String> {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         // A request without a deadline is the reason a cold start could sit on
         // "正在自动登录": `login` walks every candidate domain in turn, and a
         // dead domain used to hang until the OS gave up on the TCP connect,
@@ -790,13 +812,7 @@ fn http_client() -> Result<reqwest::Client, String> {
         // the whole sweep inside that window.
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12));
-    if let Some(p) = current_socks_proxy() {
-        if !p.trim().is_empty() {
-            builder = builder
-                .proxy(reqwest::Proxy::all(&p).map_err(|e| format!("invalid proxy url: {e}"))?);
-        }
-    }
-    builder
+    with_proxy(builder)?
         .build()
         .map_err(|e| format!("create http client failed: {e}"))
 }
@@ -883,14 +899,8 @@ fn register_cookie_jar() -> Arc<reqwest::cookie::Jar> {
 }
 
 fn register_client() -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder().cookie_provider(register_cookie_jar());
-    if let Some(p) = current_socks_proxy() {
-        if !p.trim().is_empty() {
-            builder = builder
-                .proxy(reqwest::Proxy::all(&p).map_err(|e| format!("invalid proxy url: {e}"))?);
-        }
-    }
-    builder
+    let builder = reqwest::Client::builder().cookie_provider(register_cookie_jar());
+    with_proxy(builder)?
         .build()
         .map_err(|e| format!("create http client failed: {e}"))
 }
@@ -1164,11 +1174,12 @@ async fn api_config_get() -> Result<PublicAppConfig, String> {
         .clone();
     Ok(PublicAppConfig {
         socks_proxy: cfg.socks_proxy,
+        proxy_disabled: cfg.proxy_disabled,
     })
 }
 
 #[tauri::command]
-async fn api_config_set_socks_proxy(proxy: Option<String>) -> Result<(), String> {
+async fn api_config_set_socks_proxy(proxy: Option<String>, disabled: Option<bool>) -> Result<(), String> {
     let proxy = proxy.and_then(|s| {
         let t = s.trim().to_string();
         if t.is_empty() {
@@ -1185,6 +1196,7 @@ async fn api_config_set_socks_proxy(proxy: Option<String>) -> Result<(), String>
     let mut cfg = config_state()
         .lock()
         .map_err(|_| "config lock poisoned".to_string())?;
+    cfg.proxy_disabled = proxy.is_none() && disabled.unwrap_or(false);
     cfg.socks_proxy = proxy;
     save_config_to_disk(&cfg)?;
     Ok(())
@@ -3164,14 +3176,15 @@ fn acfan_allowed_host(url: &str) -> Result<(), String> {
 
 // Pool per transport, never per account: authorization belongs to each request.
 fn acfan_client(images: bool) -> Result<reqwest::Client, String> {
-    type Cached = OnceLock<Mutex<Option<(Option<String>, reqwest::Client)>>>;
+    type Cached = OnceLock<Mutex<Option<((Option<String>, bool), reqwest::Client)>>>;
     static API: Cached = OnceLock::new();
     static IMAGES: Cached = OnceLock::new();
     let pool = if images { &IMAGES } else { &API };
     let proxy = current_socks_proxy().filter(|p| !p.trim().is_empty());
     let mut cache = pool.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "网络配置繁忙")?;
+    let transport = (proxy.clone(), proxy_disabled());
     if let Some((key, client)) = cache.as_ref() {
-        if key == &proxy {
+        if key == &transport {
             return Ok(client.clone());
         }
     }
@@ -3186,15 +3199,17 @@ fn acfan_client(images: bool) -> Result<reqwest::Client, String> {
     }
     if let Some(p) = &proxy {
         builder = builder.proxy(reqwest::Proxy::all(p).map_err(|_| "代理地址无效")?);
+    } else if transport.1 {
+        builder = builder.no_proxy();
     }
     let client = builder.build().map_err(|_| "网络客户端初始化失败")?;
-    *cache = Some((proxy, client.clone()));
+    *cache = Some((transport, client.clone()));
     Ok(client)
 }
 
 #[tauri::command]
 async fn acfan_proxy_test(proxy: Option<String>) -> Result<String, String> {
-    let mut builder = reqwest::Client::builder().no_proxy()
+    let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(9));
     let mode = if let Some(p) = proxy.filter(|p| !p.trim().is_empty()) {
@@ -3206,7 +3221,7 @@ async fn acfan_proxy_test(proxy: Option<String>) -> Result<String, String> {
         }
         builder = builder.proxy(reqwest::Proxy::all(p.trim()).map_err(|_| "代理地址无效")?);
         "代理"
-    } else { "直连" };
+    } else if proxy_disabled() { builder = builder.no_proxy(); "直连" } else { "系统规则" };
     let client = builder.build().map_err(|_| "无法创建测试连接")?;
     let start = std::time::Instant::now();
     let response = client.get("https://acfan.com/").header("User-Agent", "Mozilla/5.0")

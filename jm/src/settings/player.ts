@@ -6,6 +6,10 @@ export type PlayerPrefs = {
   speed: number;
   resizeMode: "fit" | "fill" | "zoom";
   doubleTapSeek: number;
+  /** Seconds a horizontal swipe across the whole player width seeks. */
+  swipeSeekSeconds: number;
+  /** Seconds the controller stays visible after the last interaction. */
+  autoHideSeconds: number;
 };
 
 const key = "jmA.player.v1";
@@ -20,6 +24,8 @@ function normalize(p: Partial<PlayerPrefs>): PlayerPrefs {
     speed: valid(p.speed, 0.5, 3, 1),
     resizeMode: p.resizeMode === "fill" || p.resizeMode === "zoom" ? p.resizeMode : "fit",
     doubleTapSeek: Math.round(valid(p.doubleTapSeek, 5, 60, 10)),
+    swipeSeekSeconds: Math.round(valid(p.swipeSeekSeconds, 30, 300, 97)),
+    autoHideSeconds: Math.round(valid(p.autoHideSeconds, 1, 30, 3)),
   };
 }
 export function getPlayerPrefs(): PlayerPrefs {
